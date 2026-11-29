@@ -678,12 +678,16 @@
   }
   function renderSuggestion(snipe) {
     const left = Math.max(0, Math.ceil((snipe.until - performance.now()) / 1000));
+    const watch = snipe.watch === true || snipe.status === 'watch';
     const title = $('brainSnipeTitle'), line = $('brainSnipeLine'), meta = $('brainSnipeCount'), why = $('brainSnipeWhy'), record = $('brainSnipeRecord'), fill = $('brainSnipeBarFill'), exec = $('brainSnipeExec');
-    if (title) title.textContent = String(snipe.kind || '') + ' ' + String(snipe.barrier ?? '');
+    if (title) title.textContent = (watch ? 'WATCH ' : '') + String(snipe.kind || '') + ' ' + String(snipe.barrier ?? '');
     if (line) line.textContent = String(snipe.market || snipe.symbol || 'Market');
     const stake = Number(snipe.stake);
-    if (meta) meta.textContent = (stake > 0 ? 'Stake ' + stake.toFixed(2) : 'Stake blocked') + ' · ' + left + 's left';
-    if (why) why.textContent = suggestionReason(snipe);
+    const edge = Number(snipe.edge);
+    if (meta) meta.textContent = watch
+      ? 'No entry · edge ' + (Number.isFinite(edge) ? (edge >= 0 ? '+' : '') + (edge * 100).toFixed(1) + '%' : 'unavailable')
+      : (stake > 0 ? 'Stake ' + stake.toFixed(2) : 'Stake blocked') + ' · ' + left + 's left';
+    if (why) why.textContent = watch ? (snipe.reason || 'No positive edge yet; watching the closest setup.') : suggestionReason(snipe);
     if (record) {
       const row = snipe.record && typeof snipe.record === 'object' ? snipe.record : null;
       const total = Number(row && row.total) || 0;
@@ -693,8 +697,9 @@
         : 'no finished games here yet');
     }
     if (exec) { exec.hidden = true; exec.textContent = ''; }
-    if (fill) fill.style.width = Math.max(0, Math.min(100, (left / 12) * 100)) + '%';
-    card?.classList.toggle('is-blocked', !(stake > 0));
+    if (fill) fill.style.width = watch ? '0%' : Math.max(0, Math.min(100, (left / 12) * 100)) + '%';
+    card?.classList.toggle('is-watch', watch);
+    card?.classList.toggle('is-blocked', watch ? false : !(stake > 0));
     renderFactors(snipe);
     placeOverlay();
   }
@@ -741,10 +746,13 @@
     const api = bridge();
     const snap = api?.snapshot?.();
     const cow = snap?.herd?.find((row) => row.index === snipe.cowId);
+    const watch = snipe.watch === true || snipe.status === 'watch';
     activeSuggestion = { cowIndex: snipe.cowId, snipe, until: snipe.until };
-    lastCall = { market: String(snipe.market || ''), kind: String(snipe.kind || '').toUpperCase(), barrier: String(snipe.barrier ?? ''), at: Date.now() };
+    if (!watch) lastCall = { market: String(snipe.market || ''), kind: String(snipe.kind || '').toUpperCase(), barrier: String(snipe.barrier ?? ''), at: Date.now() };
     if (overlay) overlay.hidden = false;
-    $('rangerBrainGlyph')?.classList.add('is-sniping');
+    $('rangerBrainGlyph')?.classList.toggle('is-watching', watch);
+    if (watch) $('rangerBrainGlyph')?.classList.remove('is-sniping');
+    else $('rangerBrainGlyph')?.classList.add('is-sniping');
     renderSuggestion(snipe);
     const tick = () => {
       if (!activeSuggestion) return;
@@ -992,7 +1000,7 @@
     el.classList.add('show');
     scanLater(() => {
       if (find) delete find.dataset.scanning;
-      if (result && result.status === 'target') {
+      if (result && (result.status === 'target' || result.status === 'watch')) {
         const snap = api?.snapshot?.() || { herd: [] };
         const target = (snap.herd || []).find((cow) => cow.index === result.cowId);
         if (target) placeScan({ x: target.sx, y: target.sy - 16 }, 104);

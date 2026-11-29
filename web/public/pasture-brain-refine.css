@@ -550,6 +550,7 @@
 /* ---------- glyph ---------- */
 #rangerBrainGlyph { transition: color .2s ease, filter .2s ease; }
 #rangerBrainGlyph.is-sniping { color: #7FD48C; }
+#rangerBrainGlyph.is-watching { color: #E4B863; }
 #rangerBrainGlyph.computing { animation: brainGlyphThink 1.1s ease-in-out infinite; }
 @keyframes brainGlyphThink { 0%, 100% { filter: drop-shadow(0 0 2px #C9973F); } 50% { filter: drop-shadow(0 0 10px #C9973F); } }
 #rangerBrainGlyph.learned-pop { animation: brainLearnPop .7s cubic-bezier(.2, 1.4, .4, 1); }
@@ -738,6 +739,9 @@
 .brain-snipe-record[data-tone="bad"] { color: #A8492F; }
 .brain-snipe-card .brain-snipe-exec { font-size: 9.5px; color: var(--green); }
 .brain-snipe-card .brain-snipe-count { font: 700 9.5px/1 var(--sans); color: var(--ink); }
+.brain-snipe-card.is-watch { border-style: dashed; border-color: #C9A257; }
+.brain-snipe-card.is-watch .brain-snipe-count { color: #8A6A2F; }
+.brain-snipe-card.is-watch .brain-snipe-bar { display: none; }
 .brain-snipe-bar { display: block; height: 3px; margin-top: 4px; border-radius: 999px; background: rgba(90, 67, 38, .16); overflow: hidden; }
 .brain-snipe-bar > i { display: block; height: 100%; width: 100%; background: var(--green); transition: width .2s linear; }
 #brainFindCow[data-scanning] { opacity: .82; }
