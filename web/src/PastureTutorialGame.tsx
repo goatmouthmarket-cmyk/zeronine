@@ -24,6 +24,7 @@ const LESSONS: Lesson[] = [
   { title: 'Meet Ranger Auto', body: 'Use the play icon to open automation controls. The icon shows pause and “Running” when Auto is active; opening it does not pause trading.', tip: 'Ranger Auto selects eligible highlighted cows after three fresh confirming ticks. Signals can disappear or change.', exercise: 'auto' },
   { title: 'Set limits first', body: 'Choose your stake, bet style and limits. Entry settings also control minimum edge, ring colors, shot counts and optional paper tests.', tip: 'Auto checks three fresh ticks before shooting. Paper-test results are research only and do not change account trades.' },
   { title: 'Start and pause Auto', body: 'Try the start control in this simulation. In the game the same control pauses the running ranger.', tip: 'Real-account automation requires owner authorization and arming. Account, risk, quote and single-open-contract safeguards still apply.', exercise: 'start' },
+  { title: 'The cooldown hourglass', body: 'When losses reach your chosen limit, the hunt pauses and the cooldown hourglass appears above the pasture. The pause only stops new entries until the timer ends.', tip: 'A cooldown pauses trading. A maximum run loss is the hard boundary that stops the whole run after the current contract settles. Neither one places a trade.' },
   { title: 'Follow the run', body: 'While Auto runs, current-run P&L and its latest automatic trades appear in the pasture.', tip: 'The ghost scout and paper results are virtual research. They do not change your Deriv balance or account P&L.' },
   { title: 'Explore the pasture', body: 'Use the level and mission panel to see progress, and the heart icon to check connection health or recover a stuck view.', tip: 'Levels and missions track game progress. Cooldowns give you a break between eligible trades.' },
   { title: 'Meet the ghost scout', body: 'Click or tap the ghost to open its research menu. It follows virtual paper trades and shows its recent wins and losses.', tip: 'The scout menu includes historical replay and deeper research. Paper results do not use account funds.', exercise: 'ghost' },
@@ -237,7 +238,7 @@ export function PastureTutorialGame({ onExit, onConnect }: { onExit: () => void;
   return <section class="pasture-guide" aria-label="Interactive practice pasture">
     <header class="guide-top">
       <button class="guide-exit" type="button" onClick={onExit} aria-label="Exit tutorial">← <span>Pasture</span></button>
-      <div class="guide-brand"><strong>HOW TO PLAY</strong><span>Practice pasture · no money used</span></div>
+      <div class="guide-brand"><strong>RANGER ACADEMY</strong><span>Interactive lessons · no money used</span></div>
       <span class="guide-count">{step + 1} / {LESSONS.length}</span>
     </header>
     <div class="guide-scene">

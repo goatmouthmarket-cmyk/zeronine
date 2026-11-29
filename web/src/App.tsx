@@ -420,8 +420,8 @@ export function App(): JSX.Element {
           {(['privacy', 'terms', 'refunds', 'cookies'] as const).includes(page as 'privacy' | 'terms' | 'refunds' | 'cookies') && <div class="view view-legal"><LegalPage page={page as LegalPageId} /></div>}
           {page === 'howToPlay' && <div class="view view-how-to-play"><HowToPlayPage onBack={() => navigate('home')} onConnect={() => navigate('account')} /></div>}
         </div>
-        {(page === 'history' || page === 'account') && <aside class="pasture-detail-panel" aria-label={page === 'history' ? 'Trade history' : 'Account'}>
-          <header class="pasture-detail-heading"><div><small>DERIV COWS</small><h2>{page === 'history' ? 'Trade history' : 'Account'}</h2></div><button type="button" aria-label="Close details" onClick={() => navigate('home')}><Icon name="x" size={19} /></button></header>
+        {(page === 'history' || page === 'account') && <aside class="pasture-detail-panel game-field-journal" aria-label={page === 'history' ? 'Hunt Chronicle' : 'Secure Ranger Profile'}>
+          <header class="pasture-detail-heading"><div><small>DERIV COWS · FIELD JOURNAL</small><h2>{page === 'history' ? 'Hunt Chronicle' : 'Secure Ranger Profile'}</h2><span class="journal-subtitle">{page === 'history' ? 'Every shot, recorded' : 'Guardian account & security'}</span></div><button type="button" aria-label="Close details" onClick={() => navigate('home')}><Icon name="x" size={19} /></button></header>
           <div class="pasture-detail-content">{page === 'history' ? <PastureHistory /> : <AccountPage onConnected={enterPasture} />}</div>
         </aside>}
         {!legalStripDismissed && <LegalQuickLinks onDismiss={dismissLegalStrip} />}
@@ -1510,12 +1510,12 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
           <nav id="home-header-navigation" class={`desktop-nav${headerNavOpen ? ' is-expanded' : ''}`} aria-label="Main navigation" aria-hidden={!headerNavOpen}>
             {(['home', 'history', 'account'] as const).map((destination) => (
               <button key={destination} type="button" tabIndex={headerNavOpen ? 0 : -1} aria-current={page === destination ? 'page' : undefined}
-                aria-label={{ home: 'Home', backtest: 'Research lab', history: 'History', account: 'Account' }[destination]}
-                title={{ home: 'Home', backtest: 'Research lab', history: 'History', account: 'Account' }[destination]}
+                aria-label={{ home: 'Home', backtest: 'Research Workshop', history: 'Hunt Chronicle', account: 'Secure Ranger Profile' }[destination]}
+                title={{ home: 'Home', backtest: 'Research Workshop', history: 'Hunt Chronicle', account: 'Secure Ranger Profile' }[destination]}
                 class={`nav-link${destination === 'history' || destination === 'account' ? ' icon-only' : ''}${page === destination ? ' active' : ''}`}
                 onClick={() => { onNavigate(destination); setRangerAutoMenuOpen(false); setHeaderNavOpen(false); }}>
                 <Icon name={{ home: 'home', backtest: 'stats', history: 'history', account: 'account' }[destination]} size={19} />
-                <span class="sr-only">{{ home: 'Home', backtest: 'Research lab', history: 'History', account: 'Account' }[destination]}</span>
+                <span class="sr-only">{{ home: 'Home', backtest: 'Research Workshop', history: 'Hunt Chronicle', account: 'Secure Ranger Profile' }[destination]}</span>
               </button>
             ))}
           </nav>
@@ -3273,6 +3273,20 @@ function CowConfirmationSettings({ session }: { session: SessionInfo }): JSX.Ele
 
 type Filter = 'all' | 'wins' | 'losses' | 'over' | 'under' | 'multipliers';
 
+function HuntTrail({ trades, account }: { trades: TradeRow[]; account: string }): JSX.Element {
+  const recent = trades.slice(-14);
+  const settled = trades.filter((trade) => trade.status === 'won' || trade.status === 'lost');
+  const wins = settled.filter((trade) => trade.status === 'won').length;
+  const rate = settled.length ? (wins / settled.length) * 100 : null;
+  const outcome = (trade: TradeRow): string => trade.status === 'won' ? 'W' : trade.status === 'lost' ? 'L' : '?';
+  const tone = (trade: TradeRow): string => trade.status === 'won' ? 'won' : trade.status === 'lost' ? 'lost' : 'open';
+  return <section class="hunt-trail" aria-label={`Recent hunt trail for ${account}`}>
+    <div class="hunt-trail-head"><div><small>RECENT TRAIL</small><strong>Latest shots</strong></div><span>{settled.length ? `${wins}W / ${settled.length - wins}L${rate == null ? '' : ` · ${rate.toFixed(0)}%`}` : 'No settled shots'}</span></div>
+    {recent.length ? <ol class="hunt-trail-dots">{recent.map((trade, index) => <li key={`${trade.id}-${index}`} class={tone(trade)} title={`${shortMarketName(trade.market)} · ${trade.status}`}><span>{outcome(trade)}</span></li>)}</ol> : <p class="hunt-trail-empty">No shots recorded in this pasture yet.</p>}
+    <small class="hunt-trail-note">Recorded account results, oldest to newest. Full details remain below.</small>
+  </section>;
+}
+
 function PastureHistory(): JSX.Element {
   const s = useStore();
   const [trades, setTrades] = useState<TradeRow[]>([]);
@@ -3299,7 +3313,8 @@ function PastureHistory(): JSX.Element {
     finally { if (token === generation.current) setBusy(false); }
   };
   if (s.multiplayerEnabled && !s.playerSession) return <p class="pasture-detail-empty">Connect Deriv to see your account trades.</p>;
-  if (s.multiplayerEnabled && s.playerSession) return <section class="pasture-history" aria-label="Your account trades">
+  if (s.multiplayerEnabled && s.playerSession) return <section class="pasture-history hunt-chronicle" aria-label="Your account trades">
+    <HuntTrail trades={s.playerTrades} account={s.playerSession.loginid} />
     <p class="pasture-detail-intro">Account trades for <strong>{s.playerSession.loginid}</strong></p>
     <div class="pasture-history-list">{s.playerTrades.map(trade => <article class="pasture-history-row" key={trade.id}>
       <div><strong>{shortMarketName(s.markets.find(market => market.symbol === trade.market)?.display ?? trade.market)}</strong><small>{tradeContractLabel(trade)} · {new Date(trade.ts).toLocaleString()}</small></div>
@@ -3309,7 +3324,8 @@ function PastureHistory(): JSX.Element {
   </section>;
   if (!s.owner) return <p class="pasture-detail-empty">Unlock the dashboard to view your trade history.</p>;
   if (!s.session) return <p class="pasture-detail-empty">Connect Deriv to see your account trade history.</p>;
-  return <section class="pasture-history" aria-label="Account trades">
+  return <section class="pasture-history hunt-chronicle" aria-label="Account trades">
+    <HuntTrail trades={trades} account={s.session.loginid} />
     <p class="pasture-detail-intro">Account trades for <strong>{s.session.loginid}</strong></p>
     <div class="pasture-history-list">{trades.map(trade => <article class="pasture-history-row" key={trade.id}>
       <div><strong>{shortMarketName(s.markets.find(market => market.symbol === trade.market)?.display ?? trade.market)}</strong><small>{tradeContractLabel(trade)} ? {new Date(trade.ts).toLocaleString()}</small></div>
@@ -3331,13 +3347,13 @@ function HistoryPage(): JSX.Element {
   }, [s.owner, s.trades.length]);
 
   if (!s.owner) {
-    return <><header class="header"><div class="page-title">History</div></header><div class="empty-hint">Unlock the dashboard to view the private trade ledger.</div></>;
+    return <><header class="header"><div class="page-title">Hunt Chronicle<small>Full field records</small></div></header><div class="empty-hint">Unlock the dashboard to view the private trade ledger.</div></>;
   }
 
   if (!s.session) {
     return (
       <>
-        <header class="header"><div class="page-title">History</div></header>
+        <header class="header"><div class="page-title">Hunt Chronicle<small>Full field records</small></div></header>
         <LedgerSection entries={s.ledgerEntries} />
         <div class="empty-hint">Connect a Deriv account to view account trade history.</div>
       </>
@@ -3422,10 +3438,10 @@ function HistoryPage(): JSX.Element {
   return (
     <>
       <header class="header">
-        <div class="page-title">History</div>
+        <div class="page-title">Hunt Chronicle<small>Full field records</small></div>
       </header>
 
-      <div class="metric-grid">
+      <div class="metric-grid chronicle-stats">
         <Metric label="Win Rate" value={`${winRate.toFixed(1)}%`} tone={winRate >= 50 ? 'up' : 'down'} />
         <Metric label="Digit Trades" value={String(total)} />
         <Metric label="Net Profit" value={fmtSigned(netProfit, currency)} tone={netProfit >= 0 ? 'up' : 'down'} />
@@ -3477,7 +3493,7 @@ function HistoryPage(): JSX.Element {
         ))}
       </div>
 
-      <div class="filters">
+      <div class="filters chronicle-filters">
         {chips.map((c) => (
           <button
             key={c.key}
@@ -3489,7 +3505,7 @@ function HistoryPage(): JSX.Element {
         ))}
       </div>
 
-      <div class="section activity">
+      <div class="section activity chronicle-entries">
         {filtered.length === 0 && <div class="empty-hint">{filter === 'multipliers' ? 'No multiplier trades yet' : 'No Over/Under trades yet'}</div>}
         {filtered.map((t) => (
           <ActivityRow key={t.id} trade={t} market={s.markets.find((market) => market.symbol === t.market)} />
@@ -5073,14 +5089,14 @@ function PaperTab({ busy, onBusy }: { busy: boolean; onBusy: (b: boolean) => voi
 
 function PaperPortfolioStrip({ portfolio, running }: { portfolio: PaperPortfolio | null; running: boolean }): JSX.Element {
   if (!portfolio) {
-    return <div class="paper-portfolio paper-portfolio--empty"><span class="paper-portfolio-kicker">Virtual portfolio</span><span>Start the simulator to initialize virtual-only funds.</span></div>;
+    return <div class="paper-portfolio paper-portfolio--empty practice-ledger"><span class="paper-portfolio-kicker">Scout's Practice Ledger</span><span>Start the simulator to initialize virtual-only funds.</span></div>;
   }
   const pnlTone = portfolio.netPnl > 0 ? 'up' : portfolio.netPnl < 0 ? 'down' : undefined;
   const resolved = portfolio.wins + portfolio.losses;
   const winRate = resolved > 0 ? `${((portfolio.wins / resolved) * 100).toFixed(0)}%` : '--';
   return (
-    <section class={`paper-portfolio${running ? ' running' : ''}`} aria-label="Virtual paper portfolio">
-      <div class="paper-portfolio-title"><Icon name="stats" size={15} /><span>Virtual portfolio</span><small>{running ? 'LIVE' : 'PAUSED'}</small></div>
+    <section class={`paper-portfolio practice-ledger${running ? ' running' : ''}`} aria-label="Scout's virtual practice ledger">
+      <div class="paper-portfolio-title"><span class="practice-chest" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18v9H3zM5 10V7a7 7 0 0 1 14 0v3M8 14h8"/><path d="M12 10v4"/></svg></span><span class="practice-ledger-name"><strong>Scout's Practice Ledger</strong><small>Virtual funds only</small></span><small class="practice-ledger-state">{running ? 'OPEN' : 'RESTING'}</small></div>
       <Metric label="Simulated balance" value={fmtMoney(portfolio.balance, '$')} />
       <Metric label="Net PnL" value={fmtSigned(portfolio.netPnl, '$')} tone={pnlTone} />
       <Metric label="Available" value={fmtMoney(portfolio.availableBalance, '$')} />
@@ -5108,9 +5124,9 @@ function paperTradeTime(epoch: number | null): string {
 
 function PaperTradeLedger({ trades, onOpen }: { trades: PaperTrade[]; onOpen: (trade: PaperTrade) => void }): JSX.Element {
   return (
-    <section class="section paper-contract-ledger">
+    <section class="section paper-contract-ledger practice-contract-ledger">
       <div class="section-head">
-        <div><div class="section-title">Virtual Contract Ledger</div><div class="paper-ledger-caption">One row per simulated contract. Research evidence only, never account activity.</div></div>
+        <div><div class="section-title">Practice Ledger</div><div class="paper-ledger-caption">Virtual Contract Ledger · One row per simulated contract. Research evidence only, never account activity.</div></div>
         <span class="ledger-count">{trades.length} contracts</span>
       </div>
       <div class="paper-contract-list">
@@ -5428,6 +5444,20 @@ function EntryTab(): JSX.Element {
 function TestLabPage(): JSX.Element {
   const s = useStore();
   const [tab, setTab] = useViewPreference<LabTab>('lab-tab', 'backtest', ['backtest', 'paper', 'compare', 'patterns', 'entry']);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const stations: Array<{ id: LabTab; label: string; note: string; path: string }> = [
+    { id: 'backtest', label: 'Historical Replay', note: 'Past ticks · simulated', path: 'M4 17 10 11l4 4 6-8M15 7h5v5M4 21h16' },
+    { id: 'paper', label: 'Paper Experiments', note: 'Virtual ledger · no funds', path: 'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5' },
+    { id: 'compare', label: 'Strategy Comparison', note: 'Side-by-side research', path: 'M4 19V9m5 10V5m5 14v-7m5 7V7' },
+    { id: 'patterns', label: 'Market Patterns', note: 'Digit history evidence', path: 'M4 12h4l2-6 4 12 2-6h4' },
+    { id: 'entry', label: 'Entry Testing', note: 'Timing · settled evidence', path: 'M12 3v5m0 8v5M3 12h5m8 0h5M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z' },
+  ];
+  const openStation = (next: LabTab): void => {
+    setTab(next);
+    const details = detailsRef.current;
+    if (details) details.open = true;
+    window.setTimeout(() => details?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 40);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const latest = s.testRuns.find((run) => run.kind === 'backtest');
@@ -5449,8 +5479,16 @@ function TestLabPage(): JSX.Element {
 
   return (
     <>
-      <section class="cow-lab" aria-label="Cow research laboratory">
-        <div class="cow-lab-intro"><div><span class="cow-lab-kicker">THE PASTURE LAB</span><h1>The Cow Lab</h1><p>Replay past market ticks, then watch the paper scout test new signals in the background.</p></div><span class={`cow-lab-status${running ? ' live' : ''}`}><i />{running ? 'Replaying history' : 'Ready to experiment'}</span></div>
+      <section class="cow-lab research-workshop" aria-label="Cow research workshop">
+        <div class="cow-lab-intro"><div><span class="cow-lab-kicker">THE COW LAB · RESEARCH WORKSHOP</span><h1>Research Workshop</h1><p>Every report becomes a station you can visit: replay past ticks, run paper experiments, compare strategies, study patterns and test entries. All evidence is historical or simulated.</p></div><span class={`cow-lab-status${running ? ' live' : ''}`}><i />{running ? 'Experiment in progress' : 'Workshop ready'}</span></div>
+        <div class="research-stations" role="tablist" aria-label="Research stations">
+          {stations.map((station) => <button type="button" role="tab" aria-selected={tab === station.id} aria-controls="research-station-controls" class={`research-station${tab === station.id ? ' active' : ''}${running && station.id === 'backtest' ? ' is-running' : ''}`} onClick={() => openStation(station.id)} key={station.id}>
+            <span class="research-station-art" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={station.path} /></svg></span>
+            <span class="research-station-copy"><strong>{station.label}</strong><small>{station.note}</small></span>
+            <span class="research-station-state" aria-hidden="true">{tab === station.id ? 'OPEN' : 'ENTER'}</span>
+          </button>)}
+        </div>
+        <p class="research-stations-note">A station opens the existing controls and keeps every figure available. No station places an account trade.</p>
         <div class={`cow-lab-stage${running ? ' is-replaying' : ''}`}>
           <div class="cow-lab-stage-title"><span>HISTORICAL REPLAY</span><strong>{running ? 'Experiment in progress' : 'A fresh start, every test'}</strong></div>
           <div class="cow-lab-machine" aria-hidden="true">
@@ -5473,7 +5511,7 @@ function TestLabPage(): JSX.Element {
         <div class="cow-lab-actions"><button type="button" disabled={running || !s.owner || !s.session} onClick={async () => { setError(''); setBusy(true); try { await runTestBacktest({ target: 200, configs: ALL_CONFIG_KEYS }); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); } }}>{running ? 'Running experiment…' : 'Run backtest'}</button><span>{!s.owner ? 'Owner access is required to start a replay.' : !s.session ? 'Connect an account to start a replay.' : '200 simulated trades per configuration · no account funds used'}</span></div>
         {error && <p class="cow-lab-error" role="alert">{error}</p>}
       </section>
-      <details class="cow-lab-details"><summary>More research &amp; controls</summary>
+      <details class="cow-lab-details" ref={detailsRef} id="research-station-controls"><summary>Station controls &amp; full research records</summary>
       <div class="seg tl-tabs">
         {(['backtest', 'paper', 'compare', 'patterns', 'entry'] as LabTab[]).map((t) => (
           <button
@@ -5520,12 +5558,26 @@ function RangerWardrobe(): JSX.Element {
     try { localStorage.setItem('pasture-ranger-appearance', JSON.stringify(next)); } catch { /* Appearance remains available for this session. */ }
     document.querySelector<HTMLIFrameElement>('iframe.trading-room-frame')?.contentWindow?.postMessage({ type: 'zeronine:ranger-appearance', appearance: next }, window.location.origin);
   };
-  return <section class="ranger-wardrobe" aria-labelledby="ranger-wardrobe-title">
-    <div class="wardrobe-heading"><div><small>YOUR RANGER</small><h3 id="ranger-wardrobe-title">Outfit &amp; accessories</h3></div><button type="button" class="wardrobe-reset" onClick={() => update(defaultRangerAppearance)}>Reset</button></div>
+  return <section class="ranger-wardrobe ranger-lodge" aria-labelledby="ranger-wardrobe-title" aria-label="Ranger's Lodge dressing station">
+    <div class="wardrobe-heading"><div><small>RANGER'S LODGE</small><h3 id="ranger-wardrobe-title">Dressing station</h3><span class="lodge-sub">Outfit &amp; accessories</span></div><button type="button" class="wardrobe-reset" onClick={() => update(defaultRangerAppearance)}>Reset</button></div>
     <div class="wardrobe-layout"><div class="wardrobe-preview" aria-label="Ranger appearance preview">
+      <span class="lodge-lantern" aria-hidden="true"></span><span class="lodge-peg" aria-hidden="true"></span><span class="lodge-floor" aria-hidden="true"></span>
       <svg viewBox="0 0 100 130" aria-hidden="true"><ellipse cx="50" cy="116" rx="30" ry="7" fill="#254c3450"/><path d="M35 87v25h12V87m7 0v25h12V87" fill="#393a3d"/><path d="M32 107h16v8H32m21-8h16v8H53" fill="#5d4530"/><g class="wardrobe-breathe"><path d="M29 52 25 36 34 27 41 42" fill="#7c4934"/><path d="M33 52h34l3 39H32z" fill={appearance.color} stroke="#334b45" stroke-width="2"/>{appearance.outfit === 'vest' && <path d="M35 53h9l6 29 6-29h9l-4 32H39Z" fill={appearance.accent} opacity=".9"/>}{appearance.outfit === 'scout' && <path d="M34 56 62 84M42 53l26 25" stroke={appearance.accent} stroke-width="5"/>}{appearance.accessory === 'scarf' && <path d="M34 54q16 8 32 0v6q-16 8-32 0zM54 59h7l-1 16h-7z" fill={appearance.accent}/>} {appearance.accessory === 'badge' && <circle cx="60" cy="62" r="4" fill={appearance.accent} stroke="#ffebb5" stroke-width="1"/>}<path d="M33 83h35v7H33z" fill="#866338"/><path d="M29 57v24m42-24v24" stroke="#c69b75" stroke-width="8" stroke-linecap="round"/><circle cx="50" cy="36" r="15" fill="#cba17d"/><path d="M35 34q0-17 15-17t15 17l-9-7-15 6Z" fill="#4d3729"/>{appearance.headwear === 'cap' && <path d="M34 27q3-14 16-14t16 14H34m-3 1h39" fill={appearance.accent} stroke={appearance.accent} stroke-width="3"/>}{appearance.headwear === 'bandana' && <path d="M35 29q15-5 30 0v5q-15-5-30 0z" fill={appearance.accent}/>}<circle cx="51" cy="36" r="1.7" fill="#271f1d"/><circle cx="59" cy="36" r="1.7" fill="#271f1d"/><path d="M75 48q24 20 0 42M75 48v42" fill="none" stroke="#a87643" stroke-width="3"/></g></svg>
-    </div><div class="wardrobe-fields"><label>Outfit<select value={appearance.outfit} onChange={e => update({ outfit: e.currentTarget.value as RangerAppearance['outfit'] })}><option value="classic">Classic</option><option value="vest">Vest</option><option value="scout">Scout</option></select></label><label>Headwear<select value={appearance.headwear} onChange={e => update({ headwear: e.currentTarget.value as RangerAppearance['headwear'] })}><option value="none">None</option><option value="cap">Ranger cap</option><option value="bandana">Bandana</option></select></label><label>Accessory<select value={appearance.accessory} onChange={e => update({ accessory: e.currentTarget.value as RangerAppearance['accessory'] })}><option value="none">None</option><option value="scarf">Scarf</option><option value="badge">Badge</option></select></label><label>Outfit color<input type="color" value={appearance.color} onInput={e => update({ color: e.currentTarget.value })} /></label><label>Accent color<input type="color" value={appearance.accent} onInput={e => update({ accent: e.currentTarget.value })} /></label></div></div>
+    </div><div class="wardrobe-fields"><span class="lodge-rack-title">Equipment rack</span><label>Outfit<select value={appearance.outfit} onChange={e => update({ outfit: e.currentTarget.value as RangerAppearance['outfit'] })}><option value="classic">Classic</option><option value="vest">Vest</option><option value="scout">Scout</option></select></label><label>Headwear<select value={appearance.headwear} onChange={e => update({ headwear: e.currentTarget.value as RangerAppearance['headwear'] })}><option value="none">None</option><option value="cap">Ranger cap</option><option value="bandana">Bandana</option></select></label><label>Accessory<select value={appearance.accessory} onChange={e => update({ accessory: e.currentTarget.value as RangerAppearance['accessory'] })}><option value="none">None</option><option value="scarf">Scarf</option><option value="badge">Badge</option></select></label><label>Outfit color<input type="color" value={appearance.color} onInput={e => update({ color: e.currentTarget.value })} /></label><label>Accent color<input type="color" value={appearance.accent} onInput={e => update({ accent: e.currentTarget.value })} /></label></div></div>
     <small class="wardrobe-note">Saved on this browser. Changes appear in the pasture.</small>
+  </section>;
+}
+
+function RangerProfileHero({ loginid, mode, balance, currency, connected, botRunning }: { loginid: string; mode: 'demo' | 'real'; balance: number; currency: string; connected: boolean; botRunning: boolean }): JSX.Element {
+  return <section class="ranger-profile-hero" aria-label="Secure Ranger Profile">
+    <div class="profile-sigil" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 5 9 11v11c0 8.6 6.2 15.9 15 19 8.8-3.1 15-10.4 15-19V11L24 5Z"/><path d="M17 22c0-4 3-7 7-7s7 3 7 7v6H17z"/><circle cx="24" cy="23" r="3"/><path d="M20 36h8"/></svg></div>
+    <div class="profile-identity"><small>SECURE RANGER PROFILE</small><h2>{loginid}</h2><p>{mode === 'real' ? 'Real-money account. Cash-out, switching and trading actions keep their confirmations.' : 'Demo account. Balances here are practice funds.'}</p></div>
+    <div class="profile-chips">
+      <span class={`profile-chip mode-${mode}`}>{mode === 'real' ? 'REAL MONEY' : 'DEMO'}</span>
+      <span class={`profile-chip ${connected ? 'ok' : 'alert'}`}>{connected ? 'Connected' : 'Disconnected'}</span>
+      <span class={`profile-chip ${botRunning ? 'ok' : 'idle'}`}>{botRunning ? 'Bot running' : 'Bot stopped'}</span>
+      <span class="profile-balance">{fmtMoney(balance, currency)}<small>{currency}</small></span>
+    </div>
   </section>;
 }
 
@@ -5553,7 +5605,7 @@ function AccountPage({ onConnected }: { onConnected: () => void }): JSX.Element 
       .catch((error) => setAccountError(error instanceof Error ? error.message : String(error)))
       .finally(() => setLoadingAccounts(false));
   }, [session?.loginid]);
-  if (!s.owner && s.playerSession) return <><RangerWardrobe /><section class="connect-card" aria-label="Your Deriv account"><h2 class="connect-title">Your Deriv account</h2><p>{s.playerSession.loginid} · {s.playerSession.mode === 'real' ? 'Real' : 'Demo'}</p><p>Balance: {fmtMoney(s.playerSession.balance, s.playerSession.currency)}</p><p>Market signals and research are shared. Trades and balance belong to this account.</p>{playerAccounts.length > 1 && <div class="player-account-list" aria-label="Authorized Deriv accounts">{playerAccounts.map(account => <button class="connect-btn" type="button" key={account.accountId} disabled={switchingAccount !== '' || account.accountId === s.playerSession?.loginid} onClick={async () => { setSwitchingAccount(account.accountId); setAccountError(''); try { await selectPlayerAccount(account.accountId); } catch (error) { setAccountError(error instanceof Error ? error.message : String(error)); } finally { setSwitchingAccount(''); } }}>{account.mode === 'demo' ? 'Demo' : 'Real'} · {account.accountId} · {fmtMoney(account.balance, account.currency)}</button>)}</div>}{accountError && <p role="alert">{accountError}</p>}<button class="connect-btn" type="button" onClick={() => void refreshPlayerState()}>Refresh account</button><button class="connect-btn" type="button" onClick={() => void logoutPlayer()}>Sign out</button></section></>;
+  if (!s.owner && s.playerSession) return <><RangerProfileHero loginid={s.playerSession.loginid} mode={s.playerSession.mode} balance={s.playerSession.balance} currency={s.playerSession.currency} connected={Boolean(s.feed?.connected)} botRunning={Boolean(s.automation?.running)} /><RangerWardrobe /><section class="connect-card" aria-label="Your Deriv account"><h2 class="connect-title">Your Deriv account</h2><p>{s.playerSession.loginid} · {s.playerSession.mode === 'real' ? 'Real' : 'Demo'}</p><p>Balance: {fmtMoney(s.playerSession.balance, s.playerSession.currency)}</p><p>Market signals and research are shared. Trades and balance belong to this account.</p>{playerAccounts.length > 1 && <div class="player-account-list" aria-label="Authorized Deriv accounts">{playerAccounts.map(account => <button class="connect-btn" type="button" key={account.accountId} disabled={switchingAccount !== '' || account.accountId === s.playerSession?.loginid} onClick={async () => { setSwitchingAccount(account.accountId); setAccountError(''); try { await selectPlayerAccount(account.accountId); } catch (error) { setAccountError(error instanceof Error ? error.message : String(error)); } finally { setSwitchingAccount(''); } }}>{account.mode === 'demo' ? 'Demo' : 'Real'} · {account.accountId} · {fmtMoney(account.balance, account.currency)}</button>)}</div>}{accountError && <p role="alert">{accountError}</p>}<button class="connect-btn" type="button" onClick={() => void refreshPlayerState()}>Refresh account</button><button class="connect-btn" type="button" onClick={() => void logoutPlayer()}>Sign out</button></section></>;
   if (!session) return <><RangerWardrobe /><ConnectView embedded onConnected={onConnected} /></>;
   const switchAccount = async (account: DerivAccountInfo): Promise<void> => {
     setAccountError('');
@@ -5613,8 +5665,9 @@ function AccountPage({ onConnected }: { onConnected: () => void }): JSX.Element 
   return (
     <>
       <header class="header">
-        <div class="page-title">Account</div>
+        <div class="page-title">Secure Ranger Profile<small>Account security</small></div>
       </header>
+      <RangerProfileHero loginid={session.loginid} mode={session.mode} balance={session.balance} currency={session.currency} connected={Boolean(s.feed?.connected)} botRunning={Boolean(s.automation?.running)} />
       <RangerWardrobe />
       <div class="section account-overview">
         <div class="detail-row">

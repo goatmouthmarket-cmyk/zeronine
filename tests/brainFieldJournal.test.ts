@@ -31,9 +31,10 @@ test('a target only qualifies with fresh data, a real edge and ranked evidence',
   assert.equal(eligible(null, {}).code, 'no_herd');
 });
 
-test('the scanner returns no pick instead of falling back to the first ranked cow', () => {
+test('a fresh but negative-edge herd returns a watch-only pick, never an entry', () => {
   const eligibleSrc = between('function brainCandidateEligible(', 'function brainScan(');
   const scanSrc = between('function brainScan(', 'function brainSniperCandidate(');
+  const candidateSrc = between('function brainSniperCandidate(', 'function brainSuggest(');
   const tag = { symbol: 'R_100', market: 'Vol 100', kind: 'OVER', barrier: 2, fresh: true, edge: -0.02, p: 0.6, payout: 1.9, score: 1 };
   const context: Record<string, unknown> = {
     lastRoomState: { feedConnected: true },
@@ -44,17 +45,29 @@ test('the scanner returns no pick instead of falling back to the first ranked co
     brainFactorList: () => [],
     globalThis: undefined,
   };
-  const scan = runInNewContext(`${eligibleSrc}${scanSrc}; brainScan`, context) as () => { pick: unknown; code: string; reason: string; ranked: unknown[] };
-  const empty = scan();
-  assert.equal(empty.pick, null);
-  assert.equal(empty.code, 'no_edge');
-  assert.equal(empty.ranked.length, 1);
-  assert.ok(empty.reason.length > 0);
+  const scan = runInNewContext(`${eligibleSrc}${scanSrc}; brainScan`, context) as () => { pick: unknown; code: string; watch?: boolean; reason: string; ranked: unknown[] };
+  const watched = scan();
+  assert.equal(watched.code, 'watch');
+  assert.equal(watched.watch, true);
+  assert.ok(watched.pick);
+  assert.equal(watched.ranked.length, 1);
+  assert.ok(/no entry/i.test(watched.reason));
+
+  const candidate = runInNewContext(`${candidateSrc}; brainSniperCandidate`, { brainScan: () => ({ watch: true, pick: {} }) }) as () => unknown;
+  assert.equal(candidate(), null);
 
   context.cows = [];
   const herdless = scan();
   assert.equal(herdless.pick, null);
   assert.equal(herdless.code, 'no_herd');
+});
+
+test('a watch card explains the negative edge and cannot arm an entry', () => {
+  assert.ok(html.includes("s.status!=='target'||s.watch"));
+  assert.ok(journal.includes("snipe.watch === true || snipe.status === 'watch'"));
+  assert.ok(journal.includes('No entry · edge'));
+  assert.ok(journal.includes("result.status === 'target' || result.status === 'watch'"));
+  assert.ok(journal.includes('is-watching'));
 });
 
 test('a suggestion expires at the countdown, stale feed and account change', () => {

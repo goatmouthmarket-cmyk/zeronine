@@ -738,6 +738,11 @@
 .brain-snipe-record[data-tone="bad"] { color: #A8492F; }
 .brain-snipe-card .brain-snipe-exec { font-size: 9.5px; color: var(--green); }
 .brain-snipe-card .brain-snipe-count { font: 700 9.5px/1 var(--sans); color: var(--ink); }
+.brain-snipe-card.is-watch { border-color: rgba(201, 151, 63, .68); background: linear-gradient(180deg, #FFF6E1, #F7E7C6); }
+.brain-snipe-card.is-watch .brain-snipe-count { color: #8A5B2E; }
+.brain-snipe-card.is-watch .brain-snipe-bar { display: none; }
+.brain-snipe-card.is-watch .brain-snipe-details { border-color: rgba(201, 151, 63, .5); color: #7A4D22; }
+#rangerBrainGlyph.is-watching { color: #D6A84A; }
 .brain-snipe-bar { display: block; height: 3px; margin-top: 4px; border-radius: 999px; background: rgba(90, 67, 38, .16); overflow: hidden; }
 .brain-snipe-bar > i { display: block; height: 100%; width: 100%; background: var(--green); transition: width .2s linear; }
 #brainFindCow[data-scanning] { opacity: .82; }

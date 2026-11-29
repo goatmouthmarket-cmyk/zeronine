@@ -1,0 +1,1037 @@
+/*
+ * Deriv Cows game experience.
+ *
+ * Presentation for the Hunt Chronicle, Research Workshop, Scout's Practice
+ * Ledger, Ranger's Lodge, Secure Ranger Profile and Ranger Academy.
+ * Trading mathematics, risk gates, confirmations and ledger data are untouched.
+ */
+
+:root {
+  --gx-parchment: #FFF9E9;
+  --gx-surface: #FFFDF4;
+  --gx-forest: #21583A;
+  --gx-forest-deep: #173E28;
+  --gx-grass: #6EAD68;
+  --gx-wood: #B98B55;
+  --gx-gold: #C9973F;
+  --gx-brown: #3B2A18;
+  --gx-ink: #46311E;
+  --gx-muted: #7A6247;
+  --gx-rule: rgba(122, 91, 55, .24);
+  --gx-serif: Georgia, "Times New Roman", serif;
+}
+
+.page-title small {
+  display: block;
+  margin-top: 3px;
+  color: var(--gx-muted);
+  font: 800 9px/1.2 system-ui, sans-serif;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------ hunt chronicle */
+
+.pasture-detail-panel.game-field-journal {
+  border: 2px solid #8B5E36;
+  background:
+    repeating-linear-gradient(180deg, rgba(139, 94, 54, .035) 0 1px, transparent 1px 27px),
+    linear-gradient(180deg, #FFF9E9, #F8EAD0);
+  box-shadow: 0 4px 0 #6F4A2C, 0 16px 34px rgba(23, 53, 31, .3);
+}
+.game-field-journal .pasture-detail-heading {
+  position: relative;
+  overflow: hidden;
+  padding: 12px 14px 11px;
+  border-bottom: 2px solid rgba(201, 151, 63, .5);
+  background:
+    radial-gradient(circle at 100% 0, rgba(201, 151, 63, .24), transparent 48%),
+    linear-gradient(135deg, #2A6444, #173E28);
+  color: #FFF9E9;
+}
+.game-field-journal .pasture-detail-heading::after {
+  content: "";
+  position: absolute;
+  right: 58px;
+  bottom: -11px;
+  width: 46px;
+  height: 18px;
+  border: 1px solid rgba(201, 151, 63, .32);
+  border-radius: 50%;
+  transform: rotate(-8deg);
+  pointer-events: none;
+}
+.game-field-journal .pasture-detail-heading small {
+  color: #E9C978;
+}
+.game-field-journal .pasture-detail-heading h2 {
+  color: #FFF9E9;
+  font-family: var(--gx-serif);
+  font-size: 21px;
+  letter-spacing: -.01em;
+}
+.journal-subtitle {
+  display: block;
+  margin-top: 2px;
+  color: #D6E4C9;
+  font: 700 9px/1.2 system-ui, sans-serif;
+  letter-spacing: .05em;
+}
+.game-field-journal .pasture-detail-heading > button {
+  border: 1.5px solid rgba(255, 249, 233, .32);
+  background: rgba(160, 46, 53, .9);
+}
+.game-field-journal .pasture-detail-content {
+  padding: 12px 12px 16px;
+}
+
+.hunt-trail {
+  margin: 0 0 11px;
+  padding: 9px 10px;
+  border: 1.5px solid rgba(139, 94, 54, .34);
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 0 0, rgba(201, 151, 63, .18), transparent 50%),
+    linear-gradient(180deg, #FFFDF4, #F6E8CC);
+  box-shadow: 0 2px 0 rgba(122, 91, 55, .12);
+}
+.hunt-trail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+.hunt-trail-head div {
+  display: grid;
+  gap: 1px;
+}
+.hunt-trail-head small {
+  color: #A47334;
+  font: 900 7.5px/1.1 system-ui, sans-serif;
+  letter-spacing: .12em;
+}
+.hunt-trail-head strong {
+  color: var(--gx-forest);
+  font: 800 12px/1.2 var(--gx-serif);
+}
+.hunt-trail-head > span {
+  padding: 3px 6px;
+  border: 1px solid rgba(122, 91, 55, .24);
+  border-radius: 999px;
+  background: #FFFDF4;
+  color: #6B543A;
+  font: 800 8px/1 system-ui, sans-serif;
+  white-space: nowrap;
+}
+.hunt-trail-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 5px 3px;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+.hunt-trail-dots li {
+  position: relative;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 2px solid #C4A679;
+  border-radius: 50%;
+  background: #FFFDF4;
+  color: #8A6C44;
+  font: 900 8px/1 system-ui, sans-serif;
+}
+.hunt-trail-dots li + li::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  width: 7px;
+  height: 2px;
+  background: #D3BB95;
+  transform: translateY(-50%);
+}
+.hunt-trail-dots li.won {
+  border-color: #2E7D4B;
+  background: #DDEFCE;
+  color: #1E6038;
+}
+.hunt-trail-dots li.lost {
+  border-color: #A94340;
+  background: #F7DFD6;
+  color: #8C332F;
+}
+.hunt-trail-dots li.open {
+  border-color: #B98B55;
+  background: #FBEFD4;
+  color: #8A5B2E;
+}
+.hunt-trail-empty {
+  margin: 3px 0;
+  color: #7A6247;
+  font: 600 10px/1.4 system-ui, sans-serif;
+}
+.hunt-trail-note {
+  display: block;
+  margin-top: 4px;
+  color: #846C50;
+  font: 600 8px/1.3 system-ui, sans-serif;
+}
+
+.hunt-chronicle .pasture-detail-intro {
+  color: #6B543A;
+}
+.pasture-detail-content .pasture-history-list {
+  display: grid;
+  gap: 6px;
+}
+.pasture-detail-content .pasture-history-row {
+  position: relative;
+  padding: 9px 10px 9px 21px;
+  border: 1px solid #D9BE95;
+  border-left: 4px solid #B98B55;
+  border-radius: 8px;
+  background: #FFFDF4;
+  box-shadow: 0 2px 0 rgba(122, 91, 55, .08);
+}
+.pasture-detail-content .pasture-history-row::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  left: 7px;
+  width: 6px;
+  height: 6px;
+  border: 2px solid #B98B55;
+  border-radius: 50%;
+  background: #FFF9E9;
+}
+.pasture-detail-content .pasture-history-row:nth-child(3n+1) {
+  transform: rotate(-.25deg);
+}
+.pasture-detail-content .pasture-history-row:nth-child(3n+2) {
+  transform: rotate(.2deg);
+}
+.pasture-detail-content .pasture-history-row strong {
+  color: #4A3523;
+}
+.pasture-detail-content .pasture-history-row small {
+  color: #806A50;
+}
+.pasture-history-row b.win {
+  color: #1F7A45;
+}
+.pasture-history-row b.loss {
+  color: #A53434;
+}
+
+/* The full-record history route keeps its complete statistics and ledger. */
+.game-chronicle .chronicle-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.chronicle-entries .activity-row {
+  border: 1px solid rgba(122, 91, 55, .22);
+  border-radius: 10px;
+  background: #FFFDF4;
+}
+.chronicle-filters .chip.active {
+  border-color: #21583A;
+  background: #E2EFD8;
+  color: #173E28;
+}
+
+/* ----------------------------------------------------- research workshop */
+
+.cow-lab.research-workshop {
+  position: relative;
+  border-color: #8B5E36;
+  background:
+    radial-gradient(circle at 100% 0, rgba(201, 151, 63, .2), transparent 38%),
+    linear-gradient(155deg, #F9DCAD, #EAC089);
+}
+.cow-lab.research-workshop::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  width: 54px;
+  height: 54px;
+  border: 2px dashed rgba(139, 94, 54, .28);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.cow-lab.research-workshop .cow-lab-kicker {
+  color: #8E4C2B;
+}
+.cow-lab.research-workshop h1 {
+  font-family: var(--gx-serif);
+  letter-spacing: -.03em;
+}
+.cow-lab.research-workshop .cow-lab-intro p {
+  max-width: 620px;
+}
+
+.research-stations {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+.research-station {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 2px 7px;
+  min-width: 0;
+  min-height: 64px;
+  padding: 8px 8px 7px;
+  border: 2px solid #C29A6C;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #FFFDF4, #F7E6C8);
+  box-shadow: 0 3px 0 #A97F52;
+  color: #5A412B;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+.research-station:hover {
+  transform: translateY(-2px);
+  border-color: #9B6A38;
+  box-shadow: 0 5px 0 #A97F52, 0 8px 16px rgba(80, 55, 29, .18);
+}
+.research-station:focus-visible {
+  outline: 3px solid #2D9362;
+  outline-offset: 2px;
+}
+.research-station.active {
+  border-color: #21583A;
+  background: linear-gradient(180deg, #EDF6DF, #D9EBC8);
+  box-shadow: inset 0 0 0 1px #21583A, 0 3px 0 #2E6B45;
+  color: #1D4B30;
+}
+.research-station-art {
+  grid-row: 1 / span 2;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1.5px solid #B98B55;
+  border-radius: 50%;
+  background: #F4E3C5;
+  color: #8A5B2E;
+}
+.research-station.active .research-station-art {
+  border-color: #2E6B45;
+  background: #21583A;
+  color: #FFF4C6;
+}
+.research-station-art svg {
+  width: 18px;
+  height: 18px;
+}
+.research-station-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.research-station-copy strong {
+  overflow: hidden;
+  color: inherit;
+  font: 800 9.5px/1.15 system-ui, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.research-station-copy small {
+  overflow: hidden;
+  color: #846C50;
+  font: 700 7px/1.15 system-ui, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.research-station-state {
+  grid-column: 2;
+  justify-self: start;
+  margin-top: 2px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: rgba(122, 91, 55, .12);
+  color: #7A6247;
+  font: 900 6.5px/1 system-ui, sans-serif;
+  letter-spacing: .08em;
+}
+.research-station.active .research-station-state {
+  background: #21583A;
+  color: #FFF4C6;
+}
+.research-station.is-running .research-station-art {
+  animation: workshopPulse 1.6s ease-in-out infinite;
+}
+.research-stations-note {
+  margin: 8px 2px 0;
+  color: #765839;
+  font: 700 9.5px/1.4 system-ui, sans-serif;
+}
+
+/* ----------------------------------------------------- practice ledger */
+
+.paper-portfolio.practice-ledger {
+  position: relative;
+  overflow: hidden;
+  border: 2px solid #8B5E36;
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 100% 0, rgba(201, 151, 63, .16), transparent 42%),
+    linear-gradient(180deg, #FFF9E9, #F8EAD0);
+  box-shadow: 0 3px 0 #A97F52, 0 10px 22px rgba(23, 53, 31, .14);
+  color: var(--gx-ink);
+}
+.paper-portfolio.practice-ledger .paper-portfolio-title {
+  gap: 8px;
+  border-left: 0;
+  border-bottom: 1px solid rgba(139, 94, 54, .24);
+  background: rgba(255, 253, 244, .65);
+  color: #6B5136;
+  font-family: system-ui, sans-serif;
+}
+.paper-portfolio.practice-ledger .paper-portfolio > .metric,
+.paper-portfolio.practice-ledger > .metric {
+  border-left: 1px solid rgba(139, 94, 54, .18);
+}
+.paper-portfolio.practice-ledger .metric {
+  gap: 2px;
+}
+.paper-portfolio.practice-ledger .metric-value {
+  color: #21583A;
+  font-family: var(--gx-serif);
+  font-size: 15px;
+  font-weight: 800;
+}
+.paper-portfolio.practice-ledger .metric-value.up {
+  color: #1F7A45;
+}
+.paper-portfolio.practice-ledger .metric-value.down {
+  color: #A53434;
+}
+.paper-portfolio.practice-ledger .metric-label {
+  color: #806A50;
+  font-weight: 800;
+  letter-spacing: .06em;
+}
+.practice-chest {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1.5px solid #B98B55;
+  border-radius: 8px;
+  background: #F4E3C5;
+  color: #8A5B2E;
+}
+.practice-chest svg {
+  width: 19px;
+  height: 19px;
+}
+.practice-ledger-name {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.practice-ledger-name strong {
+  color: #21583A;
+  font: 800 12px/1.15 var(--gx-serif);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.practice-ledger-name small {
+  color: #8A6B47;
+  font: 800 7.5px/1.1 system-ui, sans-serif;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.paper-portfolio.practice-ledger .practice-ledger-state {
+  margin-left: auto;
+  padding: 3px 6px;
+  border: 1px solid rgba(122, 91, 55, .26);
+  border-radius: 999px;
+  background: #FFFDF4;
+  color: #6B543A;
+  font: 900 7px/1 system-ui, sans-serif;
+  letter-spacing: .08em;
+}
+.paper-portfolio.practice-ledger.running .practice-ledger-state {
+  border-color: #2E7D4B;
+  background: #E5F1DC;
+  color: #1F6039;
+}
+
+.practice-contract-ledger {
+  padding: 12px;
+  border: 2px solid #8B5E36;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #FFF9E9, #F8EAD0);
+  box-shadow: 0 3px 0 #A97F52;
+  color: var(--gx-ink);
+}
+.practice-contract-ledger .section-title {
+  color: #21583A;
+  font-family: var(--gx-serif);
+}
+.practice-contract-ledger .ledger-count {
+  border: 1px solid rgba(122, 91, 55, .3);
+  background: #FFFDF4;
+  color: #6B543A;
+}
+.practice-contract-ledger .paper-ledger-caption {
+  color: #806A50;
+}
+.practice-contract-ledger .paper-contract-list {
+  border-top: 1px solid rgba(139, 94, 54, .24);
+}
+.practice-contract-ledger .paper-contract-row {
+  border-bottom: 1px solid rgba(139, 94, 54, .16);
+  color: var(--gx-ink);
+}
+.practice-contract-ledger .paper-contract-row:hover {
+  background: rgba(201, 151, 63, .1);
+}
+.practice-contract-ledger .paper-contract-mark {
+  border: 1.5px solid #C4A679;
+  background: #FFFDF4;
+  color: #7A6247;
+}
+.practice-contract-ledger .paper-contract-mark.win {
+  border-color: #2E7D4B;
+  background: #DDEFCE;
+  color: #1E6038;
+}
+.practice-contract-ledger .paper-contract-mark.loss {
+  border-color: #A94340;
+  background: #F7DFD6;
+  color: #8C332F;
+}
+.practice-contract-ledger .paper-contract-mark.open {
+  border-color: #B98B55;
+  background: #FBEFD4;
+  color: #8A5B2E;
+}
+.practice-contract-ledger .paper-contract-line strong {
+  color: #3E5D45;
+}
+.practice-contract-ledger .paper-contract-line > span:not(.paper-contract-strategy) {
+  color: #7A6247;
+}
+.practice-contract-ledger .paper-contract-strategy {
+  background: #F0E2C4;
+  color: #8A5B2E;
+}
+.practice-contract-ledger .paper-contract-meta {
+  color: #806A50;
+}
+.practice-contract-ledger .paper-contract-potential small {
+  color: #8A6B47;
+}
+.practice-contract-ledger .paper-contract-potential strong {
+  color: #1F7A45;
+}
+.practice-contract-ledger .paper-contract-potential span {
+  color: #A53434;
+}
+.practice-contract-ledger .paper-contract-pnl {
+  color: #6B543A;
+}
+.practice-contract-ledger .paper-contract-pnl.win {
+  color: #1F7A45;
+}
+.practice-contract-ledger .paper-contract-pnl.loss {
+  color: #A53434;
+}
+.practice-contract-ledger .empty-hint {
+  color: #806A50;
+}
+
+/* ---------------------------------------------------------- ranger lodge */
+
+.ranger-wardrobe.ranger-lodge {
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid #8B5E36;
+  border-radius: 13px;
+  background:
+    repeating-linear-gradient(90deg, rgba(94, 60, 32, .045) 0 1px, transparent 1px 34px),
+    linear-gradient(180deg, #FFF9E9, #F6E5C8);
+  box-shadow: 0 3px 0 #A97F52;
+  color: var(--gx-ink);
+}
+.ranger-lodge .wardrobe-heading {
+  margin: 0;
+  padding: 10px 11px 9px;
+  border-bottom: 1px solid rgba(139, 94, 54, .26);
+  background: linear-gradient(180deg, rgba(255, 253, 244, .8), rgba(246, 229, 200, .9));
+}
+.ranger-lodge .wardrobe-heading small {
+  color: #A47334;
+  letter-spacing: .13em;
+}
+.ranger-lodge .wardrobe-heading h3 {
+  color: #21583A;
+  font-family: var(--gx-serif);
+  font-size: 16px;
+}
+.lodge-sub {
+  display: block;
+  margin-top: 1px;
+  color: #806A50;
+  font: 700 8px/1.2 system-ui, sans-serif;
+}
+.ranger-lodge .wardrobe-reset {
+  border: 1px solid #C4A679;
+  background: #FFFDF4;
+  color: #6B5136;
+}
+.ranger-lodge .wardrobe-layout {
+  gap: 0;
+  padding: 10px;
+}
+.ranger-lodge .wardrobe-preview {
+  position: relative;
+  min-height: 172px;
+  border: 2px solid #7D512E;
+  border-radius: 9px;
+  background:
+    repeating-linear-gradient(90deg, rgba(94, 60, 32, .12) 0 2px, transparent 2px 22px),
+    linear-gradient(180deg, #E7D2AC 0 66%, #B98B55 66%, #A17643 100%);
+  box-shadow: inset 0 0 24px rgba(73, 46, 22, .22);
+}
+.ranger-lodge .wardrobe-preview svg {
+  position: relative;
+  z-index: 2;
+  width: min(100%, 116px);
+  height: 158px;
+}
+.lodge-lantern {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 1;
+  width: 14px;
+  height: 20px;
+  border: 2px solid #6F4A2C;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #FFE08A, #E3A23A);
+  box-shadow: 0 0 14px 4px rgba(255, 208, 116, .35);
+}
+.lodge-lantern::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  width: 10px;
+  height: 5px;
+  border: 2px solid #6F4A2C;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  transform: translateX(-50%);
+}
+.lodge-peg {
+  position: absolute;
+  top: 24px;
+  left: 14px;
+  z-index: 1;
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  background: #6F4A2C;
+  box-shadow: 0 9px 0 #6F4A2C;
+}
+.lodge-peg::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 20px;
+  border-left: 3px solid #8A5B2E;
+  border-radius: 0 0 4px 4px;
+  opacity: .5;
+}
+.lodge-floor {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  height: 22px;
+  background:
+    repeating-linear-gradient(90deg, rgba(73, 46, 22, .22) 0 1px, transparent 1px 26px),
+    linear-gradient(180deg, #A17643, #7D512E);
+}
+.ranger-lodge .wardrobe-fields {
+  padding-left: 10px;
+}
+.lodge-rack-title {
+  grid-column: 1 / -1;
+  color: #A47334;
+  font: 900 7.5px/1 system-ui, sans-serif;
+  letter-spacing: .12em;
+}
+.ranger-lodge .wardrobe-fields label {
+  color: #6B5136;
+}
+.ranger-lodge .wardrobe-fields select,
+.ranger-lodge .wardrobe-fields input[type=color] {
+  border-color: #C4A679;
+  background: #FFFDF4;
+  color: #4A3523;
+}
+.ranger-lodge .wardrobe-note {
+  margin: 0;
+  padding: 0 11px 10px;
+  color: #806A50;
+}
+
+/* ------------------------------------------------- secure ranger profile */
+
+.ranger-profile-hero {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 12px;
+  border: 2px solid #8B5E36;
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 100% 0, rgba(201, 151, 63, .24), transparent 44%),
+    linear-gradient(135deg, #2A6444, #173E28);
+  color: #FFF9E9;
+  box-shadow: 0 3px 0 #6F4A2C, 0 10px 22px rgba(23, 53, 31, .2);
+}
+.ranger-profile-hero::after {
+  content: "";
+  position: absolute;
+  right: -18px;
+  bottom: -30px;
+  width: 96px;
+  height: 96px;
+  border: 2px dashed rgba(201, 151, 63, .28);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.profile-sigil {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border: 2px solid rgba(255, 231, 168, .55);
+  border-radius: 12px;
+  background: rgba(255, 249, 233, .1);
+  color: #FFE7A8;
+}
+.profile-sigil svg {
+  width: 38px;
+  height: 38px;
+}
+.profile-identity {
+  min-width: 0;
+}
+.profile-identity small {
+  color: #E9C978;
+  font: 900 7.5px/1.2 system-ui, sans-serif;
+  letter-spacing: .14em;
+}
+.profile-identity h2 {
+  margin: 2px 0;
+  overflow: hidden;
+  color: #FFF9E9;
+  font: 800 19px/1.15 var(--gx-serif);
+  text-overflow: ellipsis;
+}
+.profile-identity p {
+  margin: 0;
+  color: #D6E4C9;
+  font: 600 9px/1.35 system-ui, sans-serif;
+}
+.profile-chips {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 249, 233, .18);
+}
+.profile-chip {
+  padding: 3px 6px;
+  border: 1px solid rgba(255, 249, 233, .28);
+  border-radius: 999px;
+  background: rgba(255, 249, 233, .08);
+  color: #EAF2DF;
+  font: 800 7.5px/1 system-ui, sans-serif;
+  letter-spacing: .05em;
+}
+.profile-chip.mode-real {
+  border-color: #F0A38F;
+  background: rgba(168, 55, 47, .55);
+  color: #FFE3D9;
+}
+.profile-chip.mode-demo {
+  border-color: #9CD39A;
+  background: rgba(58, 121, 75, .5);
+  color: #E4F6DC;
+}
+.profile-chip.alert {
+  border-color: #F0A38F;
+  background: rgba(152, 45, 42, .45);
+  color: #FFE3D9;
+}
+.profile-chip.idle {
+  border-color: rgba(233, 201, 120, .5);
+  color: #F4DFAC;
+}
+.profile-balance {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-left: auto;
+  color: #FFF4C6;
+  font: 800 16px/1 var(--gx-serif);
+  white-space: nowrap;
+}
+.profile-balance small {
+  color: #C8D8BA;
+  font: 800 7px/1 system-ui, sans-serif;
+}
+
+.game-field-journal .account-overview {
+  border: 1.5px solid rgba(139, 94, 54, .3);
+  background: #FFFDF4;
+}
+.game-field-journal .account-overview .detail-value {
+  color: #3E5D45;
+}
+.game-field-journal .account-overview .detail-value.green {
+  color: #1F7A45;
+}
+.game-field-journal .account-overview .detail-value.red {
+  color: #A53434;
+}
+.game-field-journal .account-switcher {
+  border: 1.5px solid rgba(139, 94, 54, .3);
+  background: #FFFDF4;
+}
+.game-field-journal .account-option {
+  border: 1px solid #D9BE95;
+  background: #FFF9E9;
+}
+.game-field-journal .account-option.current {
+  border-color: #21583A;
+  background: #EDF5E2;
+}
+.game-field-journal .account-option.real {
+  border-color: #C48F76;
+  background: #FCF0E7;
+}
+.game-field-journal .account-option button.danger,
+.game-field-journal .logout-btn {
+  border: 1.5px solid #8E3A34;
+  background: #A94340;
+  color: #FFF9E9;
+  font-weight: 800;
+}
+.game-field-journal .account-option button.danger:hover,
+.game-field-journal .logout-btn:hover {
+  background: #933632;
+}
+.game-field-journal .account-cashout {
+  background: #7E352E;
+  border-color: #63251F;
+}
+.game-field-journal .account-cashout-note {
+  color: #8A5B4A;
+}
+.game-field-journal .account-switcher-copy {
+  color: #6B543A;
+}
+
+/* --------------------------------------------------------- ranger academy */
+
+.how-to-play.ranger-academy .guide-brand strong {
+  color: #FFE7A8;
+  font-size: 13px;
+  letter-spacing: .16em;
+}
+.how-to-play.ranger-academy .guide-brand span {
+  color: #F3E9CD;
+}
+.how-to-play.ranger-academy .guide-count {
+  border: 1px solid rgba(255, 231, 168, .3);
+}
+.how-to-play.ranger-academy .guide-lesson {
+  background:
+    repeating-linear-gradient(180deg, rgba(139, 94, 54, .045) 0 1px, transparent 1px 25px),
+    linear-gradient(180deg, #FFF6E3, #FCEACB);
+}
+.how-to-play.ranger-academy .guide-lesson h1 {
+  font-family: var(--gx-serif);
+  color: #3D2A1B;
+}
+
+/* ------------------------------------------------------------- animations */
+
+@keyframes workshopPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(45, 147, 98, .35); }
+  50% { box-shadow: 0 0 0 6px rgba(45, 147, 98, .05); }
+}
+
+/* -------------------------------------------------------------- responsive */
+
+@media (max-width: 1100px) {
+  .research-stations {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .research-stations {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .paper-portfolio.practice-ledger {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .paper-portfolio.practice-ledger > .metric:nth-child(5) {
+    border-left: 0;
+  }
+  .practice-ledger-name strong {
+    font-size: 11px;
+  }
+  .ranger-profile-hero {
+    grid-template-columns: 48px minmax(0, 1fr);
+    padding: 10px;
+  }
+  .profile-sigil {
+    width: 48px;
+    height: 48px;
+  }
+  .profile-sigil svg {
+    width: 32px;
+    height: 32px;
+  }
+  .profile-identity h2 {
+    font-size: 17px;
+  }
+  .profile-balance {
+    width: 100%;
+    margin-left: 0;
+    padding-top: 3px;
+    border-top: 1px dashed rgba(255, 249, 233, .18);
+  }
+  .practice-contract-ledger {
+    padding: 10px;
+  }
+}
+
+@media (max-width: 520px) {
+  .game-field-journal .pasture-detail-heading h2 {
+    font-size: 19px;
+  }
+  .hunt-trail-dots li {
+    width: 20px;
+    height: 20px;
+  }
+  .hunt-trail-head {
+    flex-wrap: wrap;
+  }
+  .research-stations {
+    grid-template-columns: 1fr;
+  }
+  .research-station {
+    min-height: 52px;
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    grid-template-rows: auto;
+  }
+  .research-station-art {
+    grid-row: auto;
+    width: 30px;
+    height: 30px;
+  }
+  .research-station-art svg {
+    width: 16px;
+    height: 16px;
+  }
+  .research-station-state {
+    grid-column: 3;
+    grid-row: 1;
+    margin-top: 0;
+  }
+  .research-station-copy strong {
+    font-size: 10px;
+  }
+  .research-station-copy small {
+    font-size: 8px;
+    white-space: normal;
+  }
+  .ranger-lodge .wardrobe-layout {
+    grid-template-columns: 1fr;
+  }
+  .ranger-lodge .wardrobe-preview {
+    min-height: 150px;
+  }
+  .ranger-lodge .wardrobe-preview svg {
+    height: 140px;
+  }
+  .ranger-lodge .wardrobe-fields {
+    padding-left: 0;
+    padding-top: 8px;
+  }
+}
+
+@media (max-width: 420px) {
+  .paper-portfolio.practice-ledger {
+    grid-template-columns: 1fr 1fr;
+  }
+  .paper-portfolio.practice-ledger > .metric:nth-child(5) {
+    border-left: 1px solid rgba(139, 94, 54, .18);
+  }
+  .practice-ledger-state {
+    display: none;
+  }
+  .profile-chips {
+    gap: 4px;
+  }
+  .profile-chip {
+    font-size: 6.5px;
+  }
+  .hunt-trail {
+    padding: 8px;
+  }
+  .hunt-trail-note {
+    font-size: 7.5px;
+  }
+  .game-field-journal .pasture-detail-content {
+    padding: 10px 9px 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .research-station,
+  .research-station.is-running .research-station-art {
+    animation: none !important;
+    transition: none !important;
+  }
+  .pasture-detail-content .pasture-history-row:nth-child(3n+1),
+  .pasture-detail-content .pasture-history-row:nth-child(3n+2) {
+    transform: none;
+  }
+  .lodge-lantern {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
