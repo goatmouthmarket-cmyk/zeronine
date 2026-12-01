@@ -16,6 +16,14 @@ test('Ranger starts its pasture automation while Railway automation is archived'
   assert.match(playerTrading, /ENABLE_RAILWAY_RANGER_AUTO !== 'true'/);
 });
 
+test('local Ranger P&L retains confirmed trades when archived Railway reports idle', () => {
+  assert.match(core, /message\?\.type!=='zeronine:room-auto-server-status'/);
+  assert.match(core, /!running&&rangerAutoActive&&!rangerAutoServerOwned\)rangerAutoServerState=null/);
+  assert.match(core, /message\?\.type!=='zeronine:replay-confirmed-trade'/);
+  assert.match(core, /rangerAutoRunTradeIds\.add\(tradeId\)/);
+  assert.match(core, /trackedTradeId=tradeId;renderRangerAutoActivity\(lastRoomState\|\|\{\}\)/);
+});
+
 type MockElement = {
   hidden: boolean;
   textContent: string;
