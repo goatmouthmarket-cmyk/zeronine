@@ -77,21 +77,26 @@ function drawTag(tag:Record<string,unknown>){
  const ctx=harness({c:context,hoverCow:null,attackCow:null,player:{x:0,y:0},zoom:1,
   recoveryRecommendation:null,rect:()=>{},poly:()=>{},circle:()=>{},cowLessonArt:{complete:false},
   camera:()=>({x:0,y:0}),testCow:{alive:true,x:100,y:100,hp:3,max:3,contract:tag}});
- const start=source.indexOf('function cow(v)'),end=source.indexOf('const rangerAppearanceDefaults',start);
+ const start=source.indexOf('// --- Cow intelligence cards'),end=source.indexOf('const rangerAppearanceDefaults',start);
  vm.runInContext(source.slice(start,end)+'\ncow(testCow)',ctx);
  return{texts,strokes,ctx};
 }
 test('cow cards show actual Core probability, estimated versus quoted edge, and independent lesson badges',()=>{
  const setup={state:'check_quote',label:'Check quote',reason:'Estimate only.',lesson:'none',probabilityKind:'estimate'};
- const tag={...candidate({setup}),symbol:'R_100',kind:'OVER',market:'Volatility 100',p:.74,score:.04,
+ const tag={...candidate({setup}),symbol:'R_100',kind:'OVER',market:'Volatility 100',p:.74,score:.04,digitSamples:200,edge:.02,roi:.03,
   lessonMatches:[{id:'11111111-2222-4333-8444-555555555555',state:'matched'}]};
  const estimated=drawTag(tag);
- assert.ok(estimated.texts.includes('74% EST WIN'));assert.ok(estimated.texts.some(value=>value.startsWith('EST +')));
+ assert.ok(estimated.texts.includes('OVER 2'),'the card labels the forecast contract');
+ assert.ok(estimated.texts.includes('74%'),'the big figure is the calculated probability');
+ assert.ok(estimated.texts.includes('WATCH'),'an unverified edge is watch, not strong');
+ assert.ok(estimated.texts.includes('EST. EDGE'));
+ assert.ok(estimated.strokes.some(value=>value.startsWith('#e3ac3d')),'watch draws an amber border');
  assert.ok(estimated.texts.some(value=>value.startsWith('Lesson match')));
  assert.ok(!estimated.texts.some(value=>/50%|BET NOW/.test(value)));
- assert.ok(!estimated.strokes.includes('#38d783'),'Estimated positive edge is amber rather than a confirmed green quote');
- const quoted=drawTag({...tag,payoutSource:'live_quote',setup:{...setup,state:'quoted_edge',label:'Quoted edge'}});
- assert.ok(quoted.strokes.includes('#38d783'));assert.ok(quoted.texts.some(value=>value.startsWith('QUOTE +')));
+ const quoted=drawTag({...tag,edge:.05,roi:.07,edgeVerified:true,payoutSource:'live_quote',setup:{...setup,state:'quoted_edge',label:'Quoted edge'}});
+ assert.ok(quoted.texts.includes('STRONG'),'a verified positive edge reads STRONG');
+ assert.ok(quoted.texts.includes('+5.0%'));
+ assert.ok(quoted.strokes.some(value=>value.startsWith('#3fce7c')),'strong draws a green border');
  assert.equal((estimated.ctx.testCow as {lessonBadge:{lessonId:string}}).lessonBadge.lessonId,tag.lessonMatches[0].id);
 });
 

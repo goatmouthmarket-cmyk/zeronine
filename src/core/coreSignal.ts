@@ -59,14 +59,17 @@ export interface CoreForecastWire {
   display: string;
   kind: CoreForecast['kind'];
   barrier: number | null;
-  digit: number | null;
-  label: string;
   probability: number;
   baseProbability: number;
   probabilityEdge: number;
   verdict: CoreForecast['verdict'];
   confidence: number;
+  sampleQuality: number;
   samples: number;
+  recentSamples: number;
+  historicalFrequency: number;
+  recentFrequency: number;
+  volatility: number;
   payoutRatio: number | null;
   payoutSource: CoreForecast['payoutSource'];
   edge: number | null;
@@ -75,11 +78,8 @@ export interface CoreForecastWire {
   actionable: boolean;
   status: CoreForecast['status'];
   reason: string;
-  at: number;
-  cutoff: { sequence?: number };
-  engineVersion: string;
 }
-const round = (value: number | null): number | null => value === null || !Number.isFinite(value) ? null : Math.round(value * 1e6) / 1e6;
+const round = (value: number | null): number | null => value === null || !Number.isFinite(value) ? null : Math.round(value * 1e4) / 1e4;
 function leanForecast(forecast: CoreForecast): CoreForecastWire {
   return {
     forecastId: forecast.forecastId,
@@ -87,14 +87,17 @@ function leanForecast(forecast: CoreForecast): CoreForecastWire {
     display: forecast.display,
     kind: forecast.kind,
     barrier: forecast.barrier,
-    digit: forecast.digit,
-    label: forecast.label,
     probability: round(forecast.probability)!,
     baseProbability: round(forecast.baseProbability)!,
     probabilityEdge: round(forecast.probabilityEdge)!,
     verdict: forecast.verdict,
     confidence: round(forecast.confidence)!,
+    sampleQuality: round(forecast.sampleQuality)!,
     samples: forecast.samples,
+    recentSamples: forecast.recentSamples,
+    historicalFrequency: round(forecast.historicalFrequency)!,
+    recentFrequency: round(forecast.recentFrequency)!,
+    volatility: round(forecast.volatility)!,
     payoutRatio: round(forecast.payoutRatio),
     payoutSource: forecast.payoutSource,
     edge: round(forecast.edge),
@@ -102,10 +105,7 @@ function leanForecast(forecast: CoreForecast): CoreForecastWire {
     edgeVerified: forecast.edgeVerified,
     actionable: forecast.actionable,
     status: forecast.status,
-    reason: forecast.reason,
-    at: forecast.at,
-    cutoff: { sequence: forecast.cutoff.sequence },
-    engineVersion: forecast.engineVersion,
+    reason: forecast.reason.slice(0, 100),
   };
 }
 
