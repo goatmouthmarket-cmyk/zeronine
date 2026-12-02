@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 import { config } from '../config.ts';
 import { balanceSubscribe, contractsFor, getPrecision, ping, proposal, multiplierProposal, buy, sell, proposalOpenContract, lastDigitOf } from '../core/digitMath.ts';
-import type { Direction, MultiplierDirection } from '../core/digitMath.ts';
+import type { Direction, DigitContractKind, MultiplierDirection } from '../core/digitMath.ts';
 import { updateSessionBalance } from '../db/store.ts';
 
 const REST_BASE = 'https://api.derivws.com/trading/v1/options';
@@ -63,7 +63,7 @@ export interface QuoteResult {
   payout: number;
   spot: number;
   barrier: number;
-  direction: Direction;
+  direction: DigitContractKind;
   requestSentAt: number;
   receivedAt: number;
   roundTripMs: number;
@@ -366,7 +366,7 @@ export class DerivPrivateClient {
   }
 
   async getQuote(args: {
-    direction: Direction;
+    direction: DigitContractKind;
     barrier: number;
     amount: number;
     currency: string;

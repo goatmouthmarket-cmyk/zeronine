@@ -146,34 +146,38 @@ test('Core routes preserve account isolation, quote math and manual trading with
       assert.ok(a.json().candidates.some((row:{lessonIds:string[]})=>row.lessonIds.includes('alice-rule')));
       assert.ok(b.json().candidates.every((row:{lessonIds:string[]})=>!row.lessonIds.includes('alice-rule')));
     });
-    await t.test('Auto cannot place trades or activate without qualifying research',async()=>{
-      const denied=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:bob},payload:{...order,rangerAutomation:true}});
-      assert.equal(denied.statusCode,409,denied.body);assert.match(denied.json().error,/research/i);
+    await t.test('Auto preview is controlled by the configured threshold, not a separate activation step',async()=>{
+      const denied=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:bob},payload:{...order,rangerAutomation:true,minEdge:.5}});
+      assert.equal(denied.statusCode,409,denied.body);
+      assert.equal(denied.json().code,'below_min_edge');
+      assert.match(denied.json().error,/minimum/i);
+      const allowed=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:bob},payload:{...order,rangerAutomation:true}});
+      assert.equal(allowed.statusCode,200,allowed.body);assert.equal(allowed.json().order.source,'auto');
       const activation=await app.inject({method:'POST',url:'/api/core/research/activate',headers:{cookie:bob}});
-      assert.equal(activation.statusCode,409,activation.body);assert.equal(buys.length,1);
+      assert.equal(activation.statusCode,409,String(activation.body)+' · research activation still needs qualifying evidence');
+      assert.equal(buys.length,1);
     });
-    await t.test('qualifying saved research still needs explicit activation before that account can preview Auto',async()=>{
-      const before=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:charlie},payload:{...order,rangerAutomation:true}});
-      assert.equal(before.statusCode,409,before.body);
+    await t.test('qualifying saved research can still be activated and Auto stays account scoped',async()=>{
       const activate=await app.inject({method:'POST',url:'/api/core/research/activate',headers:{cookie:charlie}});
       assert.equal(activate.statusCode,200,activate.body);assert.equal(activate.json().autoEnabled,true);
       const after=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:charlie},payload:{...order,rangerAutomation:true}});
       assert.equal(after.statusCode,200,after.body);assert.equal(after.json().order.source,'auto');
       const other=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:bob},payload:{...order,rangerAutomation:true}});
-      assert.equal(other.statusCode,409,other.body);assert.equal(buys.length,1,'Activation and previews never buy');
+      assert.equal(other.statusCode,200,other.body);assert.equal(other.json().account.balance,100,'each preview prices the signed account only');
+      assert.equal(buys.length,1,'Activation and previews never buy');
     });
-    await t.test('Auto rejects a nonpositive live quote edge at preview and repriced confirmation',async()=>{
+    await t.test('Auto enforces the configured edge threshold at preview and repriced confirmation',async()=>{
       quoteMultiplier=1.01;
       try{
-        const denied=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:charlie},payload:{...order,rangerAutomation:true}});
-        assert.equal(denied.statusCode,409,denied.body);assert.equal(buys.length,1);
+        const denied=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:charlie},payload:{...order,rangerAutomation:true,minEdge:.25}});
+        assert.equal(denied.statusCode,409,denied.body);assert.equal(denied.json().code,'below_min_edge');assert.equal(buys.length,1);
       }finally{quoteMultiplier=2;}
-      const preview=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:charlie},payload:{...order,rangerAutomation:true}});
+      const preview=await app.inject({method:'POST',url:'/api/player/trade/preview',headers:{cookie:charlie},payload:{...order,rangerAutomation:true,minEdge:.1}});
       assert.equal(preview.statusCode,200,preview.body);
       quoteMultiplier=1.01;
       try{
         const denied=await app.inject({method:'POST',url:'/api/player/trade/confirm',headers:{cookie:charlie},payload:{previewId:preview.json().previewId,idempotencyKey:'charlie-repriced-edge'}});
-        assert.equal(denied.statusCode,409,denied.body);assert.equal(buys.length,1,'An unprofitable repriced quote never buys');
+        assert.equal(denied.statusCode,409,denied.body);assert.equal(buys.length,1,'A repriced quote below the minimum never buys');
       }finally{quoteMultiplier=2;}
     });
     await t.test('the archived Railway runner cannot be re-enabled by an environment flag',async()=>{

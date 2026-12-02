@@ -1135,6 +1135,7 @@
     refreshThinking();
     wireAutoSnipe();
     trimDuplicateNotes();
+    try { startForecastBoard(); } catch (err) { console.warn('Forecast board unavailable', err); }
     document.addEventListener('click', (e) => {
       const t = e.target;
       if (t && t.closest && (t.closest('#rangerBrainGlyph') || t.closest('#brainTabThinking') || t.closest('[data-tab="thinking"]'))) {
@@ -1158,11 +1159,151 @@
         if (open) {
           startScenes(true);
           syncAccount();
+          try { startForecastBoard(); } catch {}
         } else {
           clearSuggestion();
         }
       }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
     }
+  }
+
+  /* ---------- 40-contract forecast board (shared Core engine) ---------- */
+  let forecastTimer = 0;
+
+  function forecastRow(label, forecast) {
+    const row = document.createElement('div');
+    row.className = 'brain-forecast-row';
+    const name = document.createElement('span');
+    name.className = 'brain-forecast-name';
+    name.textContent = label;
+    const probability = document.createElement('b');
+    probability.textContent = forecast ? (Number(forecast.probability) * 100).toFixed(1) + '%' : '--';
+    const edge = document.createElement('small');
+    if (!forecast) {
+      edge.textContent = 'no forecast';
+      edge.dataset.tone = 'new';
+    } else if (!Number.isFinite(forecast.edge)) {
+      edge.textContent = forecast.payoutSource === 'none' ? 'quote needed' : 'no edge';
+      edge.dataset.tone = 'new';
+    } else {
+      edge.textContent = 'edge ' + (forecast.edge >= 0 ? '+' : '') + (forecast.edge * 100).toFixed(1) + '%';
+      edge.dataset.tone = forecast.edge > 0 ? 'good' : 'bad';
+    }
+    row.title = forecast ? String(forecast.reason || '') : 'Waiting for enough market data.';
+    row.append(name, probability, edge);
+    return row;
+  }
+
+  function renderForecastBoard() {
+    const board = $('brainForecastBoard');
+    if (!board) return;
+    const api = bridge();
+    if (!api || typeof api.forecastBoard !== 'function') return;
+    const data = api.forecastBoard();
+    if (!data) return;
+    const ranking = data.ranking || {};
+    const statusText = String(data.status || 'analysing').replace(/_/g, ' ').toUpperCase();
+    const status = $('brainForecastStatus'), reason = $('brainForecastReason');
+    if (status) { status.textContent = statusText; status.dataset.state = String(data.status || ''); }
+    if (reason) reason.textContent = String(data.reason || ranking.reason || 'Waiting for the first ticks.');
+    const best = $('brainForecastBest');
+    if (best) {
+      best.replaceChildren();
+      const opportunity = ranking.bestOpportunity;
+      const head = document.createElement('b');
+      head.textContent = opportunity ? 'Best opportunity' : 'No actionable contract';
+      const line = document.createElement('span');
+      line.textContent = opportunity
+        ? opportunity.label + ' · ' + opportunity.display + ' · ' + (Number(opportunity.probability) * 100).toFixed(1) + '% · edge ' + (Number(opportunity.edge) * 100).toFixed(1) + '%'
+        : String(ranking.reason || data.reason || 'Forecasts are still building.');
+      best.dataset.state = opportunity ? 'opportunity' : 'none';
+      best.append(head, line);
+    }
+    const groups = $('brainForecastGroups');
+    if (!groups) return;
+    const forecasts = Array.isArray(data.forecasts) ? data.forecasts : [];
+    const families = [
+      ['overUnder', 'Over / Under', ['over', 'under']],
+      ['parity', 'Even / Odd', ['even', 'odd']],
+      ['matches', 'Matches', ['matches']],
+      ['differs', 'Differs', ['differs']],
+    ];
+    const bestOf = (kinds) => forecasts
+      .filter((f) => kinds.includes(f.kind) && f.status !== 'stale_market' && f.status !== 'insufficient_data')
+      .sort((a, b) => (Number(b.expectedROI ?? -99) - Number(a.expectedROI ?? -99)) || b.probability - a.probability)[0] || null;
+    const calibration = ranking.calibration || null;
+    const key = [statusText, String(ranking.reason || ''), String(ranking.total || 0), String(ranking.actionable || 0),
+      String(calibration?.settled ?? ''), String(calibration?.wins ?? '')].join('|');
+    if (groups.dataset.key === key) return;
+    groups.dataset.key = key;
+    groups.replaceChildren();
+    for (const [id, label, kinds] of families) {
+      const group = document.createElement('div');
+      group.className = 'brain-forecast-group';
+      group.dataset.family = id;
+      const title = document.createElement('b');
+      title.textContent = label;
+      const count = document.createElement('small');
+      count.textContent = forecasts.filter((f) => kinds.includes(f.kind)).length + ' forecasts';
+      group.append(title, count);
+      const rankingPick = id === 'overUnder' ? ranking.bestOverUnder : id === 'parity' ? ranking.bestEvenOdd : id === 'matches' ? ranking.bestMatches : ranking.bestDiffers;
+      const pick = rankingPick || bestOf(kinds);
+      group.append(forecastRow(pick ? 'Best ' + pick.label : 'No priced contract', pick));
+      const opportunity = forecasts.filter((f) => kinds.includes(f.kind) && f.actionable)[0];
+      if (opportunity) group.append(forecastRow('Actionable ' + opportunity.label + ' · ' + opportunity.display, opportunity));
+      groups.append(group);
+    }
+    if (calibration && Number(calibration.settled) > 0) {
+      const note = document.createElement('p');
+      note.className = 'brain-forecast-calibration';
+      note.textContent = 'Scored ' + calibration.settled + ' finished forecasts · hit rate ' +
+        (Number(calibration.accuracy) * 100).toFixed(1) + '% vs ' + (Number(calibration.expectedAccuracy) * 100).toFixed(1) +
+        '% expected · Brier ' + Number(calibration.brier).toFixed(3);
+      groups.append(note);
+    }
+  }
+
+  function mountForecastBoard() {
+    const mind = $('brainPaneMind');
+    if (!mind || $('brainForecastBoard')) return;
+    const section = document.createElement('section');
+    section.id = 'brainForecastBoard';
+    section.className = 'brain-forecast-board';
+    section.setAttribute('aria-label', 'Contract forecasts');
+    const head = document.createElement('header');
+    head.className = 'brain-forecast-head';
+    const title = document.createElement('strong');
+    title.textContent = '40 CONTRACT FORECASTS';
+    const status = document.createElement('span');
+    status.id = 'brainForecastStatus';
+    status.className = 'brain-forecast-status';
+    status.textContent = 'ANALYSING';
+    head.append(title, status);
+    const reason = document.createElement('p');
+    reason.id = 'brainForecastReason';
+    reason.className = 'brain-forecast-reason';
+    reason.textContent = 'Waiting for the Core forecast board.';
+    const best = document.createElement('div');
+    best.id = 'brainForecastBest';
+    best.className = 'brain-forecast-best';
+    best.dataset.state = 'none';
+    const groups = document.createElement('div');
+    groups.id = 'brainForecastGroups';
+    groups.className = 'brain-forecast-groups';
+    section.append(head, reason, best, groups);
+    mind.insertBefore(section, mind.firstChild);
+    renderForecastBoard();
+  }
+
+  function startForecastBoard() {
+    mountForecastBoard();
+    renderForecastBoard();
+    clearInterval(forecastTimer);
+    forecastTimer = setInterval(() => {
+      const panel = $('rangerBrainPanel');
+      if (!panel || panel.hidden) return;
+      renderForecastBoard();
+    }, 2000);
   }
 
   function boot() {

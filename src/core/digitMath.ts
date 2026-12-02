@@ -1,9 +1,19 @@
 export type Direction = 'over' | 'under';
 export type MultiplierDirection = 'up' | 'down';
+/** Every digit contract family the game can forecast and submit. */
+export type DigitContractKind = Direction | 'even' | 'odd' | 'matches' | 'differs';
 
-export const CONTRACT_TYPE: Record<Direction, 'DIGITOVER' | 'DIGITUNDER'> = {
+export const CONTRACT_TYPE: Record<DigitContractKind, 'DIGITOVER' | 'DIGITUNDER' | 'DIGITEVEN' | 'DIGITODD' | 'DIGITMATCH' | 'DIGITDIFF'> = {
   over: 'DIGITOVER',
   under: 'DIGITUNDER',
+  even: 'DIGITEVEN',
+  odd: 'DIGITODD',
+  matches: 'DIGITMATCH',
+  differs: 'DIGITDIFF',
+};
+/** Parity contracts take no barrier; the digit families need the selected digit. */
+export const CONTRACT_NEEDS_BARRIER: Record<DigitContractKind, boolean> = {
+  over: true, under: true, even: false, odd: false, matches: true, differs: true,
 };
 
 export const DIRECTION_LABEL: Record<Direction, 'Over' | 'Under'> = {
@@ -42,7 +52,7 @@ export function activeSymbols(reqId: number): Record<string, unknown> {
 }
 
 export interface ProposalArgs {
-  direction: Direction;
+  direction: DigitContractKind;
   barrier: number;
   amount: number;
   currency: string;
@@ -73,7 +83,7 @@ export interface MultiplierProposalArgs {
 }
 
 export function proposal(args: ProposalArgs): Record<string, unknown> {
-  return {
+  const msg: Record<string, unknown> = {
     proposal: 1,
     req_id: args.reqId,
     amount: Math.round(args.amount * 100) / 100,
@@ -83,8 +93,9 @@ export function proposal(args: ProposalArgs): Record<string, unknown> {
     duration: args.duration,
     duration_unit: args.durationUnit,
     underlying_symbol: args.symbol,
-    barrier: String(args.barrier),
   };
+  if (CONTRACT_NEEDS_BARRIER[args.direction]) msg.barrier = String(args.barrier);
+  return msg;
 }
 
 export function multiplierProposal(args: MultiplierProposalArgs): Record<string, unknown> {

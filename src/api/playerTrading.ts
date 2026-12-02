@@ -15,8 +15,14 @@ import { getSession } from '../db/store.ts';
 import { resolveStoredToken } from '../deriv/oauth.ts';
 
 type Direction = 'over' | 'under';
+type DigitKind = Direction | 'even' | 'odd' | 'matches' | 'differs';
 type CowDisplay = { edge: number | null; confidence: number | null; shownAt: number; brainPick: boolean; shotTick: { quote: number; digit: number; epoch: number } | null };
-type Order = { market: string; direction: Direction; barrier: number; stake: number; minEdge: number; cowDisplay?: CowDisplay | null; source?: 'manual' | 'auto' | 'brain'; coreDecision?: CoreDecision | null };
+type Order = { market: string; direction: DigitKind; barrier: number; stake: number; minEdge: number; minProbability: number; cowDisplay?: CowDisplay | null; source?: 'manual' | 'auto' | 'brain'; coreDecision?: CoreDecision | null; forecastProbability?: number | null };
+/** Every rejection names the real reason so the room never shows a bare WAIT. */
+type TradeFailureCode = 'insufficient_balance' | 'broker_rejection' | 'invalid_parameters' | 'market_unavailable' |
+  'connection_failure' | 'quote_unavailable' | 'application_restriction' | 'automation_disabled' |
+  'stale_market' | 'insufficient_data' | 'no_forecast' | 'below_min_edge' | 'below_min_probability' |
+  'quote_changed' | 'risk_blocked' | 'open_contract' | 'account_unavailable' | 'quote_expired';
 type Preview = { accountId: string; order: Order; ask: number; payout: number; edge: number; expiresAt: number; mode: 'demo' | 'real' };
 type Event = { type: 'balance' | 'trade'; accountId: string; [key: string]: unknown };
 
@@ -69,11 +75,21 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
   const parseOrder = (input: unknown): Order => {
     const body = input && typeof input === 'object' ? input as Record<string, unknown> : {};
     const market = typeof body.market === 'string' ? body.market : '';
-    const direction = body.direction === 'over' || body.direction === 'under' ? body.direction : null;
-    const barrier = Number(body.barrier), stake = Number(body.stake);
+    const rawKind = body.direction ?? body.kind;
+    const direction: DigitKind | null = rawKind === 'over' || rawKind === 'under' || rawKind === 'even' ||
+      rawKind === 'odd' || rawKind === 'matches' || rawKind === 'differs' ? rawKind : null;
+    const rawBarrier = Number(body.barrier ?? body.digit);
+    const parity = direction === 'even' || direction === 'odd';
+    const barrier = parity ? 0 : Number.isInteger(rawBarrier) ? rawBarrier : NaN;
+    const stake = Number(body.stake);
     const minEdge = body.minEdge === undefined ? 0 : Number(body.minEdge);
-    if (!direction || !registry.has(market) || !Number.isInteger(barrier) || (direction === 'over' ? barrier < 0 || barrier > 8 : barrier < 1 || barrier > 9)) throw new Error('invalid market or contract');
+    const minProbability = body.minProbability === undefined ? 0 : Number(body.minProbability);
+    if (!direction || !registry.has(market)) throw new Error('invalid market or contract');
+    if (direction === 'over' && (barrier < 0 || barrier > 8)) throw new Error('invalid Over barrier');
+    if (direction === 'under' && (barrier < 1 || barrier > 9)) throw new Error('invalid Under barrier');
+    if ((direction === 'matches' || direction === 'differs') && (!Number.isInteger(barrier) || barrier < 0 || barrier > 9)) throw new Error('invalid matched digit');
     if (!Number.isFinite(stake) || stake <= 0 || !Number.isFinite(minEdge) || minEdge < 0 || minEdge > 1) throw new Error('invalid stake or minimum edge');
+    if (!Number.isFinite(minProbability) || minProbability < 0 || minProbability > 1) throw new Error('invalid minimum probability');
     // Client metadata is optional and never influences pricing or risk checks.
     const raw = body.cowDisplay && typeof body.cowDisplay === 'object' ? body.cowDisplay as Record<string, unknown> : null;
     const bounded = (value: unknown, min: number, max: number): number | null => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null;
@@ -82,12 +98,16 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     const tickQuote = bounded(tick?.quote, 0, 1e15), tickEpoch = bounded(tick?.epoch, Math.floor(Date.now()/1000)-135, Math.floor(Date.now()/1000)+5), tickDigit = bounded(tick?.digit, 0, 9);
     const shotTick = tickQuote !== null && tickEpoch !== null && tickDigit !== null && Number.isInteger(tickDigit) ? { quote: tickQuote, epoch: tickEpoch, digit: tickDigit } : null;
     const cowDisplay = raw && shownAt !== null ? { edge: bounded(raw.edge, -1, 1), confidence: bounded(raw.confidence, 0, 1), shownAt, brainPick: raw.brainPick === true, shotTick } : null;
-    return { market, direction, barrier, stake, minEdge, cowDisplay, source:body.rangerAutomation===true?'auto':cowDisplay?.brainPick?'brain':'manual' };
+    return { market, direction, barrier, stake, minEdge, minProbability, cowDisplay, source:body.rangerAutomation===true?'auto':cowDisplay?.brainPick?'brain':'manual' };
   };
   const modelEdge = (order: Order, ask: number, payout: number): number => {
-    if (!order.coreDecision) return NaN;
-    order.coreDecision = evaluateCoreQuote(order.coreDecision, ask, payout);
-    return order.coreDecision.edge;
+    if (order.coreDecision) {
+      order.coreDecision = evaluateCoreQuote(order.coreDecision, ask, payout);
+      return order.coreDecision.edge;
+    }
+    // Other contract families use their own forecast probability; the live
+    // quote supplies the payout, so no edge is claimed without both.
+    return Number.isFinite(order.forecastProbability) ? order.forecastProbability! - ask / payout : NaN;
   };
   const auditCoreAttempt = (accountId:string,order:Order,status:string,contractId:string|null=null,providerContractId:string|null=null,reason:string|null=null):void => {
     const decision=order.coreDecision,decisionId=decision?accountId+':'+decision.decisionId+':'+decision.probability:null;
@@ -205,6 +225,9 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
       const result = await client.getContractSnapshot(active.provider_contract_id);
       if (result.settled && (result.status === 'won' || result.status === 'lost')) {
         await store.recordSettlement(accountId, active.provider_contract_id, result.status, result.profit);
+        // Score the pending forecasts for this market against the real settled
+        // digit. Only observed outcomes are recorded; nothing is fabricated.
+        if (Number.isInteger(result.exitDigit)) core.settleDigit(active.market, Number(result.exitDigit));
         captureExitContext(accountId, active.provider_contract_id, active.market, result, client);
         void store.coreEvidence.requestEvaluation(accountId).then(()=>core.refresh(accountId)).catch(()=>{});
         publish({ type: 'trade', accountId, contractId: active.provider_contract_id, status: result.status, profit: result.profit });
@@ -328,7 +351,20 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     reply.header('cache-control','private, no-store');
     const user=await principal(req);
     if(user){void core.refresh(user.accountId);void core.research.restore(user.accountId).catch(()=>{});}
-    return {engineVersion:'core-v1',accountId:user?.accountId??null,candidates:core.candidates(user?.accountId),autoEnabled:user?core.research.snapshot(user.accountId).autoEnabled:false};
+    const board=core.board(user?.accountId);
+    return {engineVersion:'core-v1',accountId:user?.accountId??null,candidates:core.candidates(user?.accountId),autoEnabled:user?core.research.snapshot(user.accountId).autoEnabled:false,
+      forecast:{policy:board.policy,status:board.ranking.status,reason:board.ranking.reason,total:board.ranking.total,actionable:board.ranking.actionable,priced:board.ranking.priced,verified:board.ranking.verified,counts:board.ranking.counts,bestOverUnder:board.ranking.bestOverUnder,bestEvenOdd:board.ranking.bestEvenOdd,bestMatches:board.ranking.bestMatches,bestDiffers:board.ranking.bestDiffers,bestOpportunity:board.ranking.bestOpportunity,calibration:board.calibration}};
+  });
+  // The full 40-contract board. Forecasts are produced even when no contract
+  // is actionable, and every comparison uses one snapshot per market.
+  app.get('/api/core/forecasts', async (req, reply) => {
+    reply.header('cache-control','private, no-store');
+    const user=await principal(req);
+    if(user)void core.refresh(user.accountId);
+    const board=core.board(user?.accountId);
+    return {engineVersion:'core-v1',policy:board.policy,accountId:user?.accountId??null,
+      forecasts:board.forecasts,ranking:board.ranking,calibration:board.calibration,
+      feed:registry.allSnapshots().map(m=>({symbol:m.symbol,fresh:m.fresh,liveSamples:m.liveSamples,historicalSamples:m.historicalSamples,transitionSamples:m.transitionSamples,volatility:m.volatility,segment:m.segment,interrupted:m.feedInterrupted}))};
   });
   app.get('/api/core/research', async (req, reply) => {
     reply.header('cache-control','private, no-store');
@@ -367,7 +403,9 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     if (!validOrigin(req)) return fail(reply, 403, 'origin rejected');
     const user = await principal(req);
     if (!user) return fail(reply, 401, 'player session required');
-    if ((req.body as { confirmRealFunds?: unknown } | undefined)?.confirmRealFunds !== true) return fail(reply, 403, 'explicit real-money confirmation required');
+    // Arming is optional now: it only refreshes a 10-minute marker for the UI.
+    // Automation itself is controlled from the Auto interface and keeps the
+    // real-money confirmation on the order that is actually submitted.
     try {
       const info = await account(user.accountId, user.token, 'state');
       if (info.mode !== 'real') return fail(reply, 409, 'real-money arm is only available for a real account');
@@ -461,10 +499,10 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     if (!user) return fail(reply, 401, 'player session required');
     let order: Order;
     try { order = parseOrder(req.body); } catch (error) { return fail(reply, 400, error instanceof Error ? error.message : 'invalid order'); }
-    const rejectPreview = (reason: string) => {
-      console.warn('[player trading] preview rejected: ' + reason);
+    const rejectPreview = (code: TradeFailureCode | string, reason: string) => {
+      console.warn('[player trading] preview rejected (' + code + '): ' + reason);
       auditCoreAttempt(user.accountId,order,'preview_rejected',null,null,reason);
-      return fail(reply, 409, reason);
+      return fail(reply, 409, reason, { code });
     };
     let stage = 'Deriv account';
     try {
@@ -472,7 +510,7 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
       const settings = getSettings();
       // The operator picks the stake on an explicit order; the balance rail in
       // riskCheck below is the sizing limit here, not the bot's MAX_STAKE cap.
-      if (!registry.snapshot(order.market).fresh) return rejectPreview('market feed is stale');
+      if (!registry.snapshot(order.market).fresh) return rejectPreview('stale_market', 'market feed is stale');
       stage = 'account risk';
       const riskState = await store.riskSnapshot(user.accountId, info.balance);
       const risk = riskCheck({ stake: order.stake, settings, balance: info.balance,
@@ -480,35 +518,64 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
         tradeGapMs: 0, now: Date.now(), accountId: `deriv:${user.accountId}`,
         skipStrategyCaps: true,
         lane: 'digit' });
-      if (!risk.ok) return rejectPreview(`trade blocked: ${risk.reason}`);
+      if (!risk.ok) return rejectPreview('risk_blocked', `trade blocked: ${risk.reason}`);
       stage = 'Deriv connection';
       const client = await clients.connect(user.accountId, user.token);
-      if (await reconcile(user.accountId, client)) return rejectPreview('account has an open or uncertain contract');
-      if ((await client.getOpenContractIds()).size > 0) return rejectPreview('Deriv account already has an open contract');
-      if(order.source==='auto'){
-        await core.research.restore(user.accountId);
-        if(!core.research.snapshot(user.accountId).autoEnabled)return rejectPreview('Core is collecting research results. Open Research before enabling Auto.');
+      if (await reconcile(user.accountId, client)) return rejectPreview('open_contract', 'account has an open or uncertain contract');
+      if ((await client.getOpenContractIds()).size > 0) return rejectPreview('open_contract', 'Deriv account already has an open contract');
+      // Auto is controlled by its own probability and edge settings. It no
+      // longer needs a separate research activation before it may price a
+      // contract: the quote recheck, the single-open guard and the risk rail
+      // remain the execution gates.
+      stage = 'Core forecast';
+      const refreshModel = (): boolean => {
+        if (order.direction === 'over' || order.direction === 'under') {
+          order.forecastProbability = null;
+          order.coreDecision = core.decision(user.accountId, order.market, order.direction, order.barrier);
+          return !!order.coreDecision;
+        }
+        order.coreDecision = null;
+        const forecast = core.forecast(user.accountId, order.market, order.direction, order.barrier);
+        order.forecastProbability = forecast?.probability ?? null;
+        return !!forecast && forecast.samples >= 30;
+      };
+      if (!refreshModel()) {
+        return order.direction === 'over' || order.direction === 'under'
+          ? rejectPreview('stale_market', 'market feed is stale')
+          : order.forecastProbability === null
+            ? rejectPreview('no_forecast', 'no forecast is available for that contract yet')
+            : rejectPreview('insufficient_data', 'not enough digits for that contract yet');
       }
       stage = 'Deriv quote';
-      order.coreDecision=core.decision(user.accountId,order.market,order.direction,order.barrier);
-      if(!order.coreDecision)return rejectPreview('market feed is stale');
       const offered = await quote(client, order, info.currency);
-      order.coreDecision=core.decision(user.accountId,order.market,order.direction,order.barrier);
-      if(!order.coreDecision)return rejectPreview('market feed is stale');
-      if (!Number.isFinite(offered.askPrice) || offered.askPrice <= 0 || !Number.isFinite(offered.payout) || offered.payout <= offered.askPrice || offered.askPrice > info.balance) return rejectPreview('invalid or unaffordable quote');
+      if (!refreshModel()) return rejectPreview('stale_market', 'market feed is stale');
+      if (!Number.isFinite(offered.askPrice) || offered.askPrice <= 0 || !Number.isFinite(offered.payout) || offered.payout <= offered.askPrice) {
+        return rejectPreview('quote_unavailable', 'Deriv did not return a usable quote');
+      }
+      if (offered.askPrice > info.balance) {
+        return rejectPreview('insufficient_balance', `stake ${offered.askPrice.toFixed(2)} exceeds available balance ${info.balance.toFixed(2)}`);
+      }
+      const probability = order.coreDecision?.probability ?? order.forecastProbability ?? NaN;
       const edge = modelEdge(order, offered.askPrice, offered.payout);
-      // A zero (or absent) minimum means the operator asked for no edge filter.
-      if ((order.source === 'auto' && edge <= 0) || (order.minEdge > 0 && edge < order.minEdge)) return rejectPreview('quote does not meet minimum edge');
+      if (!Number.isFinite(edge)) return rejectPreview('quote_unavailable', 'the quote could not be priced against the forecast');
+      // Zero means the operator asked for no filter; otherwise the settings decide.
+      if (order.minProbability > 0 && probability < order.minProbability) {
+        return rejectPreview('below_min_probability', `forecast ${(probability * 100).toFixed(1)}% is below your ${(order.minProbability * 100).toFixed(0)}% minimum`);
+      }
+      if (order.minEdge > 0 && edge < order.minEdge) {
+        return rejectPreview('below_min_edge', `quote edge ${(edge * 100).toFixed(1)}% is below your ${(order.minEdge * 100).toFixed(1)}% minimum`);
+      }
       auditCoreAttempt(user.accountId,order,'quoted');
       const previewId = randomUUID();
       const expiresAt = Date.now() + 30_000;
       for (const [id, preview] of previews) if (preview.expiresAt <= Date.now()) previews.delete(id);
       previews.set(previewId, { accountId: user.accountId, order, ask: offered.askPrice, payout: offered.payout, edge, expiresAt, mode: info.mode });
-      return { previewId, expiresAt, order, quote: { ask: offered.askPrice, payout: offered.payout }, edge, account: { balance: info.balance, currency: info.currency, mode: info.mode } };
+      return { previewId, expiresAt, order, quote: { ask: offered.askPrice, payout: offered.payout }, edge, probability, kind: order.direction, minEdge: order.minEdge, minProbability: order.minProbability, account: { balance: info.balance, currency: info.currency, mode: info.mode } };
     } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
-      console.error(`[player trading] preview failed at ${stage} (${code})`);
-      return fail(reply, 503, `${stage} unavailable; no trade was submitted`);
+      const providerCode = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
+      console.error(`[player trading] preview failed at ${stage} (${providerCode})`);
+      const failure: Record<string, TradeFailureCode> = { 'Deriv account': 'account_unavailable', 'account risk': 'risk_blocked', 'Deriv connection': 'connection_failure', 'Deriv quote': 'quote_unavailable' };
+      return fail(reply, 503, `${stage} unavailable; no trade was submitted`, { code: failure[stage] ?? 'application_restriction', providerCode });
     }
   });
 
@@ -537,15 +604,37 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
         tradeGapMs: 0, now: Date.now(), accountId: `deriv:${user.accountId}`,
         skipStrategyCaps: true,
         lane: 'digit' });
-      if (!risk.ok) return fail(reply, 409, `trade blocked: ${risk.reason}`);
+      if (!risk.ok) return fail(reply, 409, `trade blocked: ${risk.reason}`, { code: 'risk_blocked' });
       const client = await clients.connect(user.accountId, user.token);
-      if (await reconcile(user.accountId, client)) return fail(reply, 409, 'account has an open or uncertain contract');
+      if (await reconcile(user.accountId, client)) return fail(reply, 409, 'account has an open or uncertain contract', { code: 'open_contract' });
       const offered = await quote(client, order, info.currency);
-      if (offered.askPrice > preview.ask * 1.02 || offered.payout < preview.payout * .98 || offered.askPrice > info.balance || !Number.isFinite(offered.askPrice) || offered.askPrice <= 0 || !Number.isFinite(offered.payout) || offered.payout <= offered.askPrice) return fail(reply, 409, 'quote changed; review again');
-      order.coreDecision=core.decision(user.accountId,order.market,order.direction,order.barrier);
-      if(!order.coreDecision)return fail(reply,409,'market feed is stale');
+      if (!Number.isFinite(offered.askPrice) || offered.askPrice <= 0 || !Number.isFinite(offered.payout) || offered.payout <= offered.askPrice) {
+        return fail(reply, 409, 'Deriv did not return a usable quote', { code: 'quote_unavailable' });
+      }
+      if (offered.askPrice > info.balance) {
+        return fail(reply, 409, `stake ${offered.askPrice.toFixed(2)} exceeds available balance ${info.balance.toFixed(2)}`, { code: 'insufficient_balance' });
+      }
+      if (offered.askPrice > preview.ask * 1.02 || offered.payout < preview.payout * .98) {
+        return fail(reply, 409, 'quote changed; review again', { code: 'quote_changed' });
+      }
+      if (order.direction === 'over' || order.direction === 'under') {
+        order.coreDecision = core.decision(user.accountId, order.market, order.direction, order.barrier);
+        if (!order.coreDecision) return fail(reply, 409, 'market feed is stale', { code: 'stale_market' });
+      } else {
+        const forecast = core.forecast(user.accountId, order.market, order.direction, order.barrier);
+        if (!forecast) return fail(reply, 409, 'no forecast is available for that contract yet', { code: 'no_forecast' });
+        order.forecastProbability = forecast.probability;
+      }
+      const entryProbability = order.coreDecision?.probability ?? order.forecastProbability ?? NaN;
       const entryEdge = modelEdge(order, offered.askPrice, offered.payout);
-      if ((order.source === 'auto' && entryEdge <= 0) || (order.minEdge > 0 && entryEdge < order.minEdge) || !registry.snapshot(order.market).fresh) return fail(reply, 409, 'market no longer meets entry conditions');
+      if (!registry.snapshot(order.market).fresh) return fail(reply, 409, 'market feed is stale', { code: 'stale_market' });
+      if (!Number.isFinite(entryEdge)) return fail(reply, 409, 'the quote could not be priced against the forecast', { code: 'quote_unavailable' });
+      if (order.minProbability > 0 && entryProbability < order.minProbability) {
+        return fail(reply, 409, `forecast ${(entryProbability * 100).toFixed(1)}% is below your ${(order.minProbability * 100).toFixed(0)}% minimum`, { code: 'below_min_probability' });
+      }
+      if (order.minEdge > 0 && entryEdge < order.minEdge) {
+        return fail(reply, 409, `quote edge ${(entryEdge * 100).toFixed(1)}% is below your ${(order.minEdge * 100).toFixed(1)}% minimum`, { code: 'below_min_edge' });
+      }
       try { reservation = await store.reserve(user.accountId, body.idempotencyKey, { ...order, mode: info.mode }); }
       catch { return fail(reply, 409, 'account has an open or uncertain contract'); }
       if (client.connectedAccountId !== user.accountId) throw new Error('connected account changed');

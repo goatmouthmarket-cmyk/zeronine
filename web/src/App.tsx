@@ -4,7 +4,7 @@ import { maySkipCowReview } from './realCowConsent';
 import { nextPastureRoom } from './authState';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
-import type { Market, TradeRow, LedgerEntry, Settings, SignalCandidate, QuoteEvt, Decision, ContractEvt, Recovery, TestRunRow, TestLabActive, PatternRow, DerivAccountInfo, SessionInfo, AutomationState, MomentumScanMarket, MomentumScanSample, MomentumCandle, MomentumResearchRow, MomentumTradePurchase, MomentumTradeClose, PaperTrade, PaperPortfolio, MultiplierOptionsResult, EntryLabMethod, EntryLabProduct, ManualTradePreview, ManualTradeResult } from './store';
+import type { Market, TradeRow, LedgerEntry, Settings, SignalCandidate, QuoteEvt, Decision, ContractEvt, Recovery, TestRunRow, TestLabActive, PatternRow, DerivAccountInfo, SessionInfo, AutomationState, MomentumScanMarket, MomentumScanSample, MomentumCandle, MomentumResearchRow, MomentumTradePurchase, MomentumTradeClose, PaperTrade, PaperPortfolio, MultiplierOptionsResult, EntryLabMethod, EntryLabProduct, ManualTradePreview, ManualTradeResult, DigitContractKind, CoreForecastLite, CoreForecastBoardState } from './store';
 import { MomentumPriceChart } from './MomentumPriceChart';
 import { PaperSimulationStage, type PaperSimulationPhase } from './PaperSimulationStage';
 import { MarketPulseChart } from './MarketPulseChart';
@@ -881,7 +881,7 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
   const closeMarketChooser = useCallback(() => setMarketChooserOpen(false), []);
 
   const executeManualNow = async (
-    direction: 'over' | 'under',
+    direction: DigitContractKind,
     barrier = direction === 'under' ? 9 : 0,
     marketSymbol = market?.symbol,
     stakeOverride = manualStake,
@@ -920,6 +920,10 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
     setManualMsg('');
     setManualError(false);
     setManualExecution({ stage: 'buying', message: 'Risk approved · requesting a fresh Deriv proposal' });
+    if (direction !== 'over' && direction !== 'under') {
+      onFailure?.('That contract needs the player trading session. Connect and retry.');
+      return false;
+    }
     try {
       const stake = stakeOverride;
       const selectedMarket = s.markets.find((item) => item.symbol === marketSymbol);
@@ -944,7 +948,7 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
   };
 
   const previewManualNow = async (
-    direction: 'over' | 'under',
+    direction: DigitContractKind,
     barrier: number,
     marketSymbol: string,
     stakeOverride = manualStake,
@@ -965,8 +969,9 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
     setManualExecution({ stage: 'quoting', message: 'Checking feed, account risk, and live payout' });
     try {
       const selectedMarket = s.markets.find((item) => item.symbol === marketSymbol);
-      const exactCandidate = exactCandidateForSetup(heroCandidates, marketSymbol, direction, barrier);
-      const estWin = exactCandidate?.estWin ?? (selectedMarket ? confidenceForSetup(selectedMarket, direction, barrier) : 0);
+      const directional = direction === 'over' || direction === 'under';
+      const exactCandidate = directional ? exactCandidateForSetup(heroCandidates, marketSymbol, direction, barrier) : null;
+      const estWin = exactCandidate?.estWin ?? (directional && selectedMarket ? confidenceForSetup(selectedMarket, direction, barrier) : 0);
       const preview = usePlayerTrading
         ? await previewPlayerTrade({ market: marketSymbol, direction, barrier, stake: stakeOverride, estWin, entryMode: 'instant', expectedAccountId: s.session?.loginid, rangerAutomation, minEdge, cowDisplay })
         : await previewManualTrade({ market: marketSymbol, direction, barrier, stake: stakeOverride, estWin, entryMode: 'instant', expectedAccountId: s.session?.loginid, rangerAutomation, minEdge });
@@ -998,7 +1003,7 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
   };
 
   const playArenaTarget = async (
-    direction: 'over' | 'under',
+    direction: DigitContractKind,
     barrier: number,
     marketSymbol: string,
     stakeOverride = manualStake,
@@ -1008,15 +1013,24 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
     onConfirmed?: (tradeId: string | number) => void,
     cowDisplay?: { edge: number | null; confidence: number | null; shownAt: number; brainPick?: boolean; shotTick?: { quote: number; digit: number; epoch: number } | null } | null,
   ): Promise<boolean> => {
-    setManualDirection(direction);
-    direction === 'over' ? setManualOverBarrier(barrier) : setManualUnderBarrier(barrier);
+    // The manual panel only has Over/Under controls; the parity and digit
+    // families are selected from the game's contract list.
+    if (direction === 'over' || direction === 'under') {
+      setManualDirection(direction);
+      direction === 'over' ? setManualOverBarrier(barrier) : setManualUnderBarrier(barrier);
+    }
     selectMarket(marketSymbol);
     if (guest) {
       onNavigate('account');
       onFailure?.('Connect Deriv before placing a bet.');
       return false;
     }
-    if (s.session?.mode === 'real') return previewManualNow(direction, barrier, marketSymbol, stakeOverride, onFailure, rangerAutomation, minEdge, onConfirmed, cowDisplay);
+    // Every contract family uses the authenticated player-trading route, which
+    // can quote parity and digit contracts as well as Over/Under. The legacy
+    // account pipeline stays for Over/Under demo orders only.
+    if (s.session?.mode === 'real' || (direction !== 'over' && direction !== 'under')) {
+      return previewManualNow(direction, barrier, marketSymbol, stakeOverride, onFailure, rangerAutomation, minEdge, onConfirmed, cowDisplay);
+    }
     return executeManualNow(direction, barrier, marketSymbol, stakeOverride, 'instant', false, onFailure, rangerAutomation, minEdge, onConfirmed, cowDisplay);
   };
 
@@ -1314,6 +1328,10 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
       lastSettled: s.paperSimulation.lastSettled,
       recentTrades: s.paperSimulation.recentTrades ?? [],
     } : null,
+    coreForecasts: s.coreForecasts.map(leanCoreForecast),
+    forecastBoard: leanForecastBoard(s.coreForecastBoard),
+    forecastStatus: s.coreForecastBoard?.status ?? 'analysing',
+    forecastReason: s.coreForecastBoard?.reason ?? 'Waiting for the Core forecast board.',
     trades: digitTrades.slice(0, 30).map((trade) => ({
       id: trade.id,
       ts: trade.ts,
@@ -1327,7 +1345,7 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
       entrySpot: trade.entry_spot,
       exitDigit: trade.exit_digit,
     })),
-  }), [s.coreAutoEnabled, base.playerAuthStatus, digitTrades, manualBusy, manualMsg, market?.symbol, openAccountTrade, performance.profit, s.feed?.connected, s.digitRemainingLoss, s.owner, s.paperSimulation?.phase, s.paperSimulation?.totalTrades, s.paperSimulation?.wins, s.paperSimulation?.losses, s.paperSimulation?.netPnl, s.paperSimulation?.openContract, s.paperSimulation?.lastSettled, s.paperSimulation?.recentTrades, s.playerConnectionOpen, s.playerRecovery?.debt, s.session, s.testRuns, s.testlab, usePlayerTrading]);
+  }), [s.coreAutoEnabled, s.coreForecastBoard, s.coreForecasts, base.playerAuthStatus, digitTrades, manualBusy, manualMsg, market?.symbol, openAccountTrade, performance.profit, s.feed?.connected, s.digitRemainingLoss, s.owner, s.paperSimulation?.phase, s.paperSimulation?.totalTrades, s.paperSimulation?.wins, s.paperSimulation?.losses, s.paperSimulation?.netPnl, s.paperSimulation?.openContract, s.paperSimulation?.lastSettled, s.paperSimulation?.recentTrades, s.playerConnectionOpen, s.playerRecovery?.debt, s.session, s.testRuns, s.testlab, usePlayerTrading]);
 
   const postRoomLayout = useCallback(() => {
     const header = document.querySelector('.app[data-page="home"] .view-home .header') as HTMLElement | null;
@@ -1591,7 +1609,10 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
         return;
       }
       const { direction, barrier, stake, market: marketSymbol, rangerAutomation, minEdge, replayAttemptId, cowDisplay } = message.payload ?? {};
-      if ((direction !== 'over' && direction !== 'under') || typeof barrier !== 'number' || !Number.isInteger(barrier) || barrier < 0 || barrier > 9 || typeof stake !== 'number' || !Number.isFinite(stake) || stake <= 0 || typeof marketSymbol !== 'string' || !s.markets.some((item) => item.symbol === marketSymbol)) {
+      const kinds = ['over', 'under', 'even', 'odd', 'matches', 'differs'] as const;
+      const kind = kinds.find((item) => item === direction);
+      const parity = kind === 'even' || kind === 'odd';
+      if (!kind || (parity ? barrier !== 0 && barrier !== null && barrier !== undefined : typeof barrier !== 'number' || !Number.isInteger(barrier) || barrier < 0 || barrier > 9) || typeof stake !== 'number' || !Number.isFinite(stake) || stake <= 0 || typeof marketSymbol !== 'string' || !s.markets.some((item) => item.symbol === marketSymbol)) {
         roomFrameRef.current?.contentWindow?.postMessage({ type: 'zeronine:room-trade-result', ok: false, message: 'That game target is not valid.' }, window.location.origin);
         return;
       }
@@ -1608,7 +1629,7 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
           replayAccountId, confirmedTradeId: tradeId,
         }, window.location.origin);
       };
-      void playArenaTarget(direction, barrier, marketSymbol, stake, (message) => { failureMessage = message; }, rangerAutomation === true, minEdge ?? null, onConfirmed, cowDisplay).then((ok) => {
+      void playArenaTarget(kind, parity ? 0 : Number(barrier), marketSymbol, stake, (message) => { failureMessage = message; }, rangerAutomation === true, minEdge ?? null, onConfirmed, cowDisplay).then((ok) => {
         roomFrameRef.current?.contentWindow?.postMessage({
           type: 'zeronine:room-trade-result',
           ok,
@@ -6038,3 +6059,47 @@ function BottomNav({ page, setPage }: { page: Page; setPage: (p: Page) => void }
 }
 
 
+
+/** The game only needs display facts; decision internals stay server-side. */
+function leanCoreForecast(forecast: CoreForecastLite) {
+  return {
+    forecastId: forecast.forecastId,
+    market: forecast.market,
+    display: forecast.display,
+    kind: forecast.kind,
+    barrier: forecast.barrier,
+    digit: forecast.digit,
+    label: forecast.label,
+    probability: forecast.probability,
+    baseProbability: forecast.baseProbability,
+    confidence: forecast.confidence,
+    samples: forecast.samples,
+    recentSamples: forecast.recentSamples,
+    volatility: forecast.volatility,
+    regime: forecast.regime,
+    trend: forecast.trend,
+    payoutRatio: forecast.payoutRatio,
+    payoutSource: forecast.payoutSource,
+    edge: forecast.edge,
+    expectedROI: forecast.expectedROI,
+    edgeVerified: forecast.edgeVerified,
+    actionable: forecast.actionable,
+    status: forecast.status,
+    reason: forecast.reason,
+    at: forecast.at,
+    cutoff: forecast.cutoff,
+  };
+}
+
+function leanForecastBoard(board: CoreForecastBoardState | null) {
+  if (!board) return null;
+  return {
+    ...board,
+    best: board.best ? leanCoreForecast(board.best) : null,
+    bestOpportunity: board.bestOpportunity ? leanCoreForecast(board.bestOpportunity) : null,
+    bestOverUnder: board.bestOverUnder ? leanCoreForecast(board.bestOverUnder) : null,
+    bestEvenOdd: board.bestEvenOdd ? leanCoreForecast(board.bestEvenOdd) : null,
+    bestMatches: board.bestMatches ? leanCoreForecast(board.bestMatches) : null,
+    bestDiffers: board.bestDiffers ? leanCoreForecast(board.bestDiffers) : null,
+  };
+}

@@ -345,7 +345,7 @@ export class MultiplayerStore {
   }
 
   /** Unique account and request constraints serialize even across server processes. */
-  async reserve(accountId: string, requestId: string, order: { market: string; direction: 'over' | 'under'; barrier: number; stake: number; mode: 'demo' | 'real' }): Promise<string> {
+  async reserve(accountId: string, requestId: string, order: { market: string; direction: 'over' | 'under' | 'even' | 'odd' | 'matches' | 'differs'; barrier: number; stake: number; mode: 'demo' | 'real' }): Promise<string> {
     if (!accountId || !requestId || requestId.length > 128) throw new Error('account and idempotency key required');
     const result = await this.pool.query<{ id: string }>(
       `insert into multiplayer_private.contracts(account_id, idempotency_key, status, market, direction, barrier, stake, mode)

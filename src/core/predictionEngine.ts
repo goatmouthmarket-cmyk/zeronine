@@ -23,6 +23,8 @@ export interface CoreMarketInput {
   precision?: number;
   recentTicks: readonly CoreTick[];
   payoutRatios?: readonly { direction: CoreDirection; barrier: number; ratio: number; quotedAt?: number }[];
+  /** Real payout quotes for any contract family; absent means no edge is claimed. */
+  contractPayouts?: readonly CoreContractPayout[];
 }
 export interface CoreEvidenceGroup { trades: number; wins: number; profit: number; stake: number }
 export interface CoreLessonConditions {
@@ -293,4 +295,455 @@ export function evaluateCoreQuote(decision: CoreDecision, ask: number, payout: n
     quote: { ask, payout, breakeven, edge, expectedROI, quotedAt },
   };
   return freeze({ ...quoted, setup: deriveCoreSetup(quoted) });
+}
+
+/* -------------------------------------------------------------------------
+ * Digit forecast board: all 40 digit contracts on one market snapshot.
+ *
+ * The 18 Over/Under decisions above stay the single priced trading path. This
+ * layer adds the parity, matches and differs forecasts on exactly the same
+ * ticks, so a caller can compare every contract without inventing odds:
+ *
+ * - probabilities come from one smoothed digit distribution per snapshot;
+ * - Even + Odd and Matches d + Differs d are complementary by construction;
+ * - a payout ratio is only used when the caller supplies a real quote;
+ * - no payout means edge/ROI stay null instead of a manufactured positive.
+ * ------------------------------------------------------------------------- */
+export const CORE_FORECAST_POLICY = 'digit-forecast-v2' as const;
+export const CORE_FORECAST_TOTAL = 40;
+export const CORE_MIN_FORECAST_SAMPLES = 30;
+export const CORE_RECENT_SAMPLES = 30;
+export type CoreForecastKind = CoreDirection | 'even' | 'odd' | 'matches' | 'differs';
+export type CoreForecastStatus = 'analysing' | 'predictions_available' | 'insufficient_data' |
+  'stale_market' | 'checking_quote' | 'no_positive_edge' | 'opportunity_available';
+export type CoreMarketRegime = 'uniform' | 'balanced' | 'concentrated';
+export interface CoreContractPayout {
+  kind: CoreForecastKind;
+  barrier?: number;
+  digit?: number;
+  /** Gross return multiplier: payout / ask. */
+  ratio: number;
+  ask?: number;
+  quotedAt?: number;
+}
+export interface CoreForecast {
+  engineVersion: typeof CORE_ENGINE_VERSION;
+  policy: typeof CORE_FORECAST_POLICY;
+  forecastId: string;
+  market: string;
+  display: string;
+  kind: CoreForecastKind;
+  /** Over/Under barrier, or the selected digit for Matches/Differs. */
+  barrier: number | null;
+  digit: number | null;
+  label: string;
+  probability: number;
+  baseProbability: number;
+  confidence: number;
+  sampleQuality: number;
+  samples: number;
+  recentSamples: number;
+  historicalFrequency: number;
+  recentFrequency: number;
+  entropy: number;
+  volatility: number;
+  regime: CoreMarketRegime;
+  trend: 'steady' | 'drifting' | 'unstable';
+  transitionSamples: number;
+  transitionProbability: number | null;
+  payoutRatio: number | null;
+  payoutSource: 'estimate' | 'live_quote' | 'none';
+  breakeven: number | null;
+  edge: number | null;
+  expectedROI: number | null;
+  edgeVerified: boolean;
+  actionable: boolean;
+  status: CoreForecastStatus;
+  reason: string;
+  at: number;
+  cutoff: Readonly<CoreTick>;
+  decision: CoreDecision | null;
+}
+export interface CoreForecastDefinition {
+  kind: CoreForecastKind;
+  barrier: number | null;
+  digit: number | null;
+  label: string;
+  baseProbability: number;
+}
+/** The fixed 40-contract menu. Nothing here depends on the market snapshot. */
+export function coreForecastDefinitions(): CoreForecastDefinition[] {
+  const out: CoreForecastDefinition[] = [];
+  for (let barrier = 0; barrier <= 8; barrier++) {
+    out.push({ kind: 'over', barrier, digit: null, label: 'Over ' + barrier, baseProbability: coreBaseWin('over', barrier) });
+  }
+  for (let barrier = 1; barrier <= 9; barrier++) {
+    out.push({ kind: 'under', barrier, digit: null, label: 'Under ' + barrier, baseProbability: coreBaseWin('under', barrier) });
+  }
+  out.push({ kind: 'even', barrier: null, digit: null, label: 'Even', baseProbability: .5 });
+  out.push({ kind: 'odd', barrier: null, digit: null, label: 'Odd', baseProbability: .5 });
+  for (let digit = 0; digit <= 9; digit++) {
+    out.push({ kind: 'matches', barrier: digit, digit, label: 'Matches ' + digit, baseProbability: .1 });
+  }
+  for (let digit = 0; digit <= 9; digit++) {
+    out.push({ kind: 'differs', barrier: digit, digit, label: 'Differs ' + digit, baseProbability: .9 });
+  }
+  return out;
+}
+export interface CoreDigitProfile {
+  samples: number;
+  counts: readonly number[];
+  smoothed: readonly number[];
+  recentSamples: number;
+  recentCounts: readonly number[];
+  recentSmoothed: readonly number[];
+  entropy: number;
+  volatility: number;
+  regime: CoreMarketRegime;
+  trend: 'steady' | 'drifting' | 'unstable';
+  transitionSamples: number;
+  transitionMatrix: readonly (readonly number[])[];
+  transitionFrom: readonly number[];
+  transitionProbability: number | null;
+  latest: CoreTick;
+}
+const digitDistribution = (digits: readonly number[]): number[] => {
+  const counts = Array.from({ length: 10 }, () => 0);
+  for (const digit of digits) counts[digit]++;
+  return counts;
+};
+const smoothedDistribution = (counts: readonly number[], samples: number): number[] =>
+  counts.map(count => (count + PRIOR_SAMPLES * .1) / (samples + PRIOR_SAMPLES));
+const distributionEntropy = (counts: readonly number[]): number => {
+  const samples = counts.reduce((sum, count) => sum + count, 0);
+  if (!samples) return 0;
+  return -counts.reduce((sum, count) => count ? sum + (count / samples) * Math.log(count / samples) : sum, 0) / Math.log(10);
+};
+const digitVolatility = (digits: readonly number[]): number => {
+  if (digits.length < 2) return 0;
+  const mean = digits.reduce((sum, digit) => sum + digit, 0) / digits.length;
+  const variance = digits.reduce((sum, digit) => sum + (digit - mean) ** 2, 0) / digits.length;
+  // Normalised against a uniform 0-9 digit (standard deviation 2.872).
+  return clamp(Math.sqrt(variance) / 2.872, 0, 1);
+};
+const totalVariation = (a: readonly number[], b: readonly number[]): number => {
+  let distance = 0;
+  for (let i = 0; i < a.length; i++) distance += Math.abs(a[i] - b[i]);
+  return distance / 2;
+};
+/**
+ * One distribution pass per market snapshot. Transitions are only counted
+ * between consecutive, sequence-identified ticks in the same feed segment, so
+ * seeded history can never fabricate a live transition relationship.
+ */
+export function coreDigitProfile(ticks: readonly CoreTick[]): CoreDigitProfile | null {
+  if (!ticks.length) return null;
+  const counts = digitDistribution(ticks.map(tick => tick.digit));
+  const recent = ticks.slice(-CORE_RECENT_SAMPLES);
+  const recentCounts = digitDistribution(recent.map(tick => tick.digit));
+  const transitionMatrix = Array.from({ length: 10 }, () => Array.from({ length: 10 }, () => 0));
+  const transitionFrom = Array.from({ length: 10 }, () => 0);
+  let transitionSamples = 0;
+  for (let i = 1; i < ticks.length; i++) {
+    const previous = ticks[i - 1], current = ticks[i];
+    if (previous.segment === undefined || current.segment === undefined || previous.segment !== current.segment) continue;
+    if (previous.sequence === undefined || current.sequence === undefined || current.sequence !== previous.sequence + 1) continue;
+    transitionMatrix[previous.digit][current.digit]++;
+    transitionFrom[previous.digit]++;
+    transitionSamples++;
+  }
+  const latest = ticks[ticks.length - 1];
+  const from = latest.digit;
+  const transitionProbability = transitionFrom[from] >= 20
+    ? (transitionMatrix[from][from] + PRIOR_SAMPLES * .1) / (transitionFrom[from] + PRIOR_SAMPLES)
+    : null;
+  const smoothed = smoothedDistribution(counts, ticks.length);
+  const recentSmoothed = smoothedDistribution(recentCounts, recent.length);
+  const concentration = totalVariation(smoothed, Array.from({ length: 10 }, () => .1));
+  const drift = totalVariation(recentSmoothed, smoothed);
+  return {
+    samples: ticks.length, counts, smoothed,
+    recentSamples: recent.length, recentCounts, recentSmoothed,
+    entropy: distributionEntropy(counts),
+    volatility: digitVolatility(ticks.map(tick => tick.digit)),
+    regime: concentration < .05 ? 'uniform' : concentration < .13 ? 'balanced' : 'concentrated',
+    trend: drift < .05 ? 'steady' : drift < .15 ? 'drifting' : 'unstable',
+    transitionSamples, transitionMatrix, transitionFrom, transitionProbability, latest,
+  };
+}
+const payoutKey = (kind: CoreForecastKind, barrier: number | null): string => kind + ':' + (barrier ?? '');
+/** Only a caller-supplied, current quote can verify a payout for a contract. */
+function livePayout(
+  market: CoreMarketInput, kind: CoreForecastKind, barrier: number | null, cutoff: CoreTick, now: number,
+): { ratio: number; quotedAt: number } | null {
+  const quotes = market.contractPayouts ?? [];
+  for (const quote of quotes) {
+    if (quote.kind !== kind) continue;
+    const quotedBarrier = kind === 'matches' || kind === 'differs' ? quote.digit ?? quote.barrier ?? null : quote.barrier ?? null;
+    if (quotedBarrier !== barrier) continue;
+    if (!Number.isFinite(quote.ratio) || quote.ratio <= 1) continue;
+    if (!Number.isFinite(quote.quotedAt) || quote.quotedAt! < cutoff.epoch * 1000 || quote.quotedAt! > now || now - quote.quotedAt! > 5000) continue;
+    return { ratio: quote.ratio, quotedAt: quote.quotedAt! };
+  }
+  return null;
+}
+/**
+ * All 40 forecasts for every market that has usable ticks. Forecasts are
+ * produced even when no contract is tradeable; `actionable` stays false unless
+ * the existing 70% pool rule, a positive payout-adjusted edge and fresh data
+ * all hold. Over/Under probabilities reuse the shared decision when one exists
+ * so lesson evidence flows through unchanged.
+ */
+export function rankCoreForecasts(
+  markets: readonly CoreMarketInput[],
+  lessons: readonly CoreLessonEvidence[] = [],
+  now = Date.now(),
+): CoreForecast[] {
+  const out: CoreForecast[] = [];
+  for (const market of markets) {
+    if (!market.symbol || !Number.isFinite(now)) continue;
+    const ticks = cleanTicks(market, now);
+    const profile = coreDigitProfile(ticks);
+    if (!profile) continue;
+    const last = profile.latest;
+    const fresh = market.fresh !== false && now - last.epoch * 1000 <= MAX_AGE_MS;
+    const decisions = fresh ? rankCoreCandidates([market], lessons, now) : [];
+    const decisionFor = (kind: CoreForecastKind, barrier: number | null): CoreDecision | null =>
+      decisions.find(decision => decision.direction === kind && decision.barrier === barrier) ?? null;
+    const confidenceBase = profile.samples / (profile.samples + PRIOR_SAMPLES);
+    const drift = totalVariation(profile.recentSmoothed, profile.smoothed);
+    const confidence = clamp(confidenceBase * (1 - .6 * Math.min(1, drift / .2)), 0, 1);
+    const usable = profile.samples >= CORE_MIN_FORECAST_SAMPLES;
+    for (const definition of coreForecastDefinitions()) {
+      const { kind, barrier } = definition;
+      const decision = decisionFor(kind, barrier);
+      let probability: number;
+      if (kind === 'over') probability = profile.smoothed.reduce((sum, p, digit) => digit > barrier! ? sum + p : sum, 0);
+      else if (kind === 'under') probability = profile.smoothed.reduce((sum, p, digit) => digit < barrier! ? sum + p : sum, 0);
+      else if (kind === 'even') probability = profile.smoothed.reduce((sum, p, digit) => digit % 2 === 0 ? sum + p : sum, 0);
+      else if (kind === 'odd') probability = 1 - profile.smoothed.reduce((sum, p, digit) => digit % 2 === 0 ? sum + p : sum, 0);
+      else if (kind === 'matches') probability = profile.smoothed[barrier!];
+      else probability = 1 - profile.smoothed[barrier!];
+      probability = clamp(decision?.probability ?? probability, .001, .999);
+      const historicalFrequency = kind === 'even'
+        ? profile.counts.reduce((sum, count, digit) => digit % 2 === 0 ? sum + count : sum, 0) / profile.samples
+        : kind === 'odd'
+          ? profile.counts.reduce((sum, count, digit) => digit % 2 === 1 ? sum + count : sum, 0) / profile.samples
+          : kind === 'over' ? profile.counts.reduce((sum, count, digit) => digit > barrier! ? sum + count : sum, 0) / profile.samples
+          : kind === 'under' ? profile.counts.reduce((sum, count, digit) => digit < barrier! ? sum + count : sum, 0) / profile.samples
+          : kind === 'matches' ? profile.counts[barrier!] / profile.samples
+          : 1 - profile.counts[barrier!] / profile.samples;
+      const recentFrequency = kind === 'even'
+        ? profile.recentCounts.reduce((sum, count, digit) => digit % 2 === 0 ? sum + count : sum, 0) / profile.recentSamples
+        : kind === 'odd'
+          ? profile.recentCounts.reduce((sum, count, digit) => digit % 2 === 1 ? sum + count : sum, 0) / profile.recentSamples
+          : kind === 'over' ? profile.recentCounts.reduce((sum, count, digit) => digit > barrier! ? sum + count : sum, 0) / profile.recentSamples
+          : kind === 'under' ? profile.recentCounts.reduce((sum, count, digit) => digit < barrier! ? sum + count : sum, 0) / profile.recentSamples
+          : kind === 'matches' ? profile.recentCounts[barrier!] / profile.recentSamples
+          : 1 - profile.recentCounts[barrier!] / profile.recentSamples;
+      // A live quote is used for every contract family. Over/Under keeps the
+      // existing labelled 5% payout estimate when no quote has been supplied.
+      const quote = livePayout(market, kind, barrier, last, now);
+      const estimate = kind === 'over' || kind === 'under' ? { ratio: .95 / definition.baseProbability, quotedAt: decisions[0]?.at ?? now } : null;
+      const payout = quote ?? estimate;
+      const payoutSource: CoreForecast['payoutSource'] = quote ? 'live_quote' : estimate ? 'estimate' : 'none';
+      const breakeven = payout ? 1 / payout.ratio : null;
+      const edge = payout && Number.isFinite(payout.ratio) ? probability - 1 / payout.ratio : null;
+      const expectedROI = payout ? probability * payout.ratio - 1 : null;
+      const actionable = fresh && usable && payout !== null && edge !== null && edge > 0 &&
+        probability >= .7 && probability <= .8 && (kind === 'over' || kind === 'under');
+      const status: CoreForecastStatus = !fresh ? 'stale_market'
+        : !usable ? 'insufficient_data'
+        : actionable ? 'opportunity_available'
+        : payout === null ? 'checking_quote'
+        : edge !== null && edge <= 0 ? 'no_positive_edge'
+        : 'predictions_available';
+      const reason = status === 'stale_market' ? 'The latest tick is stale, so this is a historical forecast only.'
+        : status === 'insufficient_data' ? 'Only ' + profile.samples + ' digits so far; ' + CORE_MIN_FORECAST_SAMPLES + ' are needed for a usable estimate.'
+        : status === 'opportunity_available' ? 'Positive estimated edge on fresh data and inside the 70-80% pool rule.'
+        : status === 'checking_quote' ? 'No payout quote is available for this contract, so no edge is claimed.'
+        : status === 'no_positive_edge' ? 'At the current payout the estimate has no positive edge.'
+        : 'Positive edge, but this forecast is outside the executable pool rule.';
+      out.push(freeze({
+        engineVersion: CORE_ENGINE_VERSION, policy: CORE_FORECAST_POLICY,
+        forecastId: [CORE_FORECAST_POLICY, encodeURIComponent(market.symbol), last.segment ?? 'segment',
+          last.sequence ?? last.epoch, kind, barrier ?? 'all'].join(':'),
+        market: market.symbol, display: market.display || market.symbol, kind,
+        barrier, digit: definition.digit, label: definition.label,
+        probability, baseProbability: definition.baseProbability, confidence, sampleQuality: confidenceBase,
+        samples: profile.samples, recentSamples: profile.recentSamples,
+        historicalFrequency, recentFrequency, entropy: profile.entropy, volatility: profile.volatility,
+        regime: profile.regime, trend: profile.trend,
+        transitionSamples: profile.transitionSamples,
+        transitionProbability: kind === 'matches' || kind === 'differs' ? profile.transitionProbability : null,
+        payoutRatio: payout?.ratio ?? null, payoutSource, breakeven, edge, expectedROI,
+        edgeVerified: payoutSource === 'live_quote', actionable, status, reason, at: now,
+        cutoff: { ...last }, decision,
+      }));
+    }
+  }
+  return out.sort((a, b) =>
+    (b.expectedROI ?? -Infinity) - (a.expectedROI ?? -Infinity) ||
+    b.probability - a.probability || b.confidence - a.confidence ||
+    a.market.localeCompare(b.market) || a.kind.localeCompare(b.kind) ||
+    (a.barrier ?? -1) - (b.barrier ?? -1));
+}
+const rankBy = (forecasts: readonly CoreForecast[], filter: (forecast: CoreForecast) => boolean): CoreForecast | null => {
+  const eligible = forecasts.filter(forecast => filter(forecast) && forecast.payoutRatio !== null && forecast.edge !== null);
+  if (!eligible.length) return null;
+  return eligible.slice().sort((a, b) =>
+    (b.expectedROI ?? -Infinity) - (a.expectedROI ?? -Infinity) ||
+    b.probability - a.probability || b.confidence - a.confidence)[0] ?? null;
+};
+export interface CoreForecastBoardSummary {
+  at: number;
+  total: number;
+  markets: number;
+  priced: number;
+  verified: number;
+  actionable: number;
+  stale: number;
+  insufficient: number;
+  counts: Record<CoreForecastKind, number>;
+  status: CoreForecastStatus;
+  reason: string;
+  best: CoreForecast | null;
+  bestOpportunity: CoreForecast | null;
+  bestOverUnder: CoreForecast | null;
+  bestEvenOdd: CoreForecast | null;
+  bestMatches: CoreForecast | null;
+  bestDiffers: CoreForecast | null;
+}
+/** Unified comparison across all 40 contracts; never ranks on probability alone. */
+export function rankCoreForecastBoard(forecasts: readonly CoreForecast[], now = Date.now()): CoreForecastBoardSummary {
+  const counts: Record<CoreForecastKind, number> = { over: 0, under: 0, even: 0, odd: 0, matches: 0, differs: 0 };
+  for (const forecast of forecasts) counts[forecast.kind]++;
+  const priced = forecasts.filter(forecast => forecast.payoutRatio !== null).length;
+  const verified = forecasts.filter(forecast => forecast.edgeVerified).length;
+  const actionable = forecasts.filter(forecast => forecast.actionable).length;
+  const stale = forecasts.filter(forecast => forecast.status === 'stale_market').length;
+  const insufficient = forecasts.filter(forecast => forecast.status === 'insufficient_data').length;
+  const markets = new Set(forecasts.map(forecast => forecast.market)).size;
+  const bestOpportunity = forecasts.filter(forecast => forecast.actionable)
+    .sort((a, b) => (b.expectedROI ?? -Infinity) - (a.expectedROI ?? -Infinity) || b.probability - a.probability)[0] ?? null;
+  const best = rankBy(forecasts, () => true);
+  const pairable = (forecast: CoreForecast): boolean => forecast.kind === 'even' || forecast.kind === 'odd';
+  const status: CoreForecastStatus = !forecasts.length ? 'analysing'
+    : stale === forecasts.length ? 'stale_market'
+    : actionable > 0 ? 'opportunity_available'
+    : insufficient === forecasts.length ? 'insufficient_data'
+    : priced === 0 ? 'checking_quote'
+    : forecasts.every(forecast => forecast.edge === null || forecast.edge <= 0) ? 'no_positive_edge'
+    : 'predictions_available';
+  const reason = status === 'analysing' ? 'Waiting for the first ticks from the market feed.'
+    : status === 'stale_market' ? 'The feed is stale, so these are historical forecasts only.'
+    : status === 'opportunity_available' ? 'A contract passes the payout, edge and pool safeguards.'
+    : status === 'insufficient_data' ? 'Not enough digits yet; forecasts stay provisional.'
+    : status === 'checking_quote' ? 'Forecasts exist, but no payout quote is available to verify an edge.'
+    : status === 'no_positive_edge' ? 'Every priced contract has a zero or negative payout-adjusted edge.'
+    : 'Forecasts are available; none passes every execution safeguard.';
+  return { at: now, total: forecasts.length, markets, priced, verified, actionable, stale, insufficient,
+    counts, status, reason, best, bestOpportunity,
+    bestOverUnder: rankBy(forecasts, forecast => forecast.kind === 'over' || forecast.kind === 'under'),
+    bestEvenOdd: rankBy(forecasts, pairable),
+    bestMatches: rankBy(forecasts, forecast => forecast.kind === 'matches'),
+    bestDiffers: rankBy(forecasts, forecast => forecast.kind === 'differs') };
+}
+/** Outcome of one contract for one actual digit. */
+export function coreForecastWon(kind: CoreForecastKind, barrier: number | null, digit: number): boolean {
+  if (!Number.isInteger(digit) || digit < 0 || digit > 9) throw new RangeError('Invalid digit');
+  if (kind === 'over') return digit > (barrier ?? -1);
+  if (kind === 'under') return digit < (barrier ?? 10);
+  if (kind === 'even') return digit % 2 === 0;
+  if (kind === 'odd') return digit % 2 === 1;
+  if (kind === 'matches') return digit === barrier;
+  return digit !== barrier;
+}
+export interface CoreForecastRecord {
+  forecastId: string;
+  market: string;
+  kind: CoreForecastKind;
+  barrier: number | null;
+  predictedAt: number;
+  probability: number;
+  baseline: number;
+  confidence: number;
+  payoutRatio: number | null;
+  edge: number | null;
+  actualDigit: number;
+  settledAt: number;
+  won: boolean;
+}
+/**
+ * Pending forecasts plus their settled outcomes. It is not a second model: it
+ * only scores promises the engine already made, using the real settled digit.
+ */
+export class CoreForecastBoard {
+  private pending = new Map<string, CoreForecast[]>();
+  private records: CoreForecastRecord[] = [];
+  private readonly maxPending: number;
+  private readonly maxRecords: number;
+  constructor(options: { maxPending?: number; maxRecords?: number } = {}) {
+    this.maxPending = options.maxPending ?? 400;
+    this.maxRecords = options.maxRecords ?? 2000;
+  }
+  capture(forecasts: readonly CoreForecast[]): void {
+    for (const forecast of forecasts) {
+      const bucket = this.pending.get(forecast.market) ?? [];
+      if (!bucket.some(item => item.forecastId === forecast.forecastId)) bucket.push(forecast);
+      this.pending.set(forecast.market, bucket.slice(-this.maxPending));
+    }
+  }
+  /** Scores every pending forecast against the settled digit of that market. */
+  settle(market: string, digit: number, at = Date.now()): number {
+    const bucket = this.pending.get(market);
+    if (!bucket || !bucket.length) return 0;
+    let settled = 0;
+    for (const forecast of bucket) {
+      let won: boolean;
+      try { won = coreForecastWon(forecast.kind, forecast.barrier, digit); } catch { continue; }
+      this.records.push({
+        forecastId: forecast.forecastId, market, kind: forecast.kind, barrier: forecast.barrier,
+        predictedAt: forecast.at, probability: forecast.probability, baseline: forecast.baseProbability,
+        confidence: forecast.confidence, payoutRatio: forecast.payoutRatio, edge: forecast.edge,
+        actualDigit: digit, settledAt: at, won,
+      });
+      settled++;
+    }
+    this.pending.delete(market);
+    if (this.records.length > this.maxRecords) this.records.splice(0, this.records.length - this.maxRecords);
+    return settled;
+  }
+  pendingCount(market?: string): number {
+    if (market) return this.pending.get(market)?.length ?? 0;
+    let total = 0;
+    for (const bucket of this.pending.values()) total += bucket.length;
+    return total;
+  }
+  recent(limit = 20): CoreForecastRecord[] {
+    return this.records.slice(-Math.max(0, limit)).map(record => ({ ...record }));
+  }
+  summary(): {
+    settled: number; wins: number; accuracy: number | null; expectedAccuracy: number | null;
+    brier: number | null; baselineBrier: number | null; pending: number;
+    byKind: Record<string, { settled: number; wins: number; accuracy: number | null; brier: number | null }>;
+  } {
+    const rows = this.records;
+    const wins = rows.filter(row => row.won).length;
+    const brier = rows.length ? rows.reduce((sum, row) => sum + (row.probability - (row.won ? 1 : 0)) ** 2, 0) / rows.length : null;
+    const baselineBrier = rows.length ? rows.reduce((sum, row) => sum + (row.baseline - (row.won ? 1 : 0)) ** 2, 0) / rows.length : null;
+    const expectedAccuracy = rows.length ? rows.reduce((sum, row) => sum + row.probability, 0) / rows.length : null;
+    const byKind: Record<string, { settled: number; wins: number; accuracy: number | null; brier: number | null }> = {};
+    for (const kind of ['over', 'under', 'even', 'odd', 'matches', 'differs'] as const) {
+      const subset = rows.filter(row => row.kind === kind);
+      byKind[kind] = {
+        settled: subset.length,
+        wins: subset.filter(row => row.won).length,
+        accuracy: subset.length ? subset.filter(row => row.won).length / subset.length : null,
+        brier: subset.length ? subset.reduce((sum, row) => sum + (row.probability - (row.won ? 1 : 0)) ** 2, 0) / subset.length : null,
+      };
+    }
+    return { settled: rows.length, wins, accuracy: rows.length ? wins / rows.length : null,
+      expectedAccuracy, brier, baselineBrier, pending: this.pendingCount(), byKind };
+  }
 }

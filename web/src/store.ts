@@ -946,6 +946,9 @@ export interface GoldModuleState {
 export interface State {
   coreCandidates: SignalCandidate[];
   coreAutoEnabled: boolean;
+  /** All 40 digit forecasts from the shared Core engine. */
+  coreForecasts: CoreForecastLite[];
+  coreForecastBoard: CoreForecastBoardState | null;
   publicDashboard?: boolean;
   publicDerivLogin?: boolean;
   multiplayerEnabled?: boolean;
@@ -1001,6 +1004,8 @@ export interface State {
 const initial: State = {
   coreCandidates: [],
   coreAutoEnabled: false,
+  coreForecasts: [],
+  coreForecastBoard: null,
   ws: 'connecting',
   feed: null,
   markets: [],
@@ -1088,6 +1093,8 @@ function set(patch: Partial<State>, notify = true): void {
   if (previousAccount !== nextAccount) {
     next.coreCandidates = [];
     next.coreAutoEnabled = false;
+    next.coreForecasts = [];
+    next.coreForecastBoard = null;
   }
   state = next;
   if (notify) notifyListeners();
@@ -1780,6 +1787,15 @@ export async function syncCoreState(): Promise<void> {
 
 let corePollingStarted=false;
 let corePollingBusy=false;
+/** The full 40-contract board; forecasts exist even when no trade qualifies. */
+async function refreshCoreForecasts(account:string|undefined):Promise<void>{
+  try{
+    const board=await api<{accountId:string|null;forecasts:CoreForecastLite[];ranking:Omit<CoreForecastBoardState,'policy'>&{policy?:string};calibration?:CoreForecastBoardState['calibration']}>('/api/core/forecasts');
+    const current=state.owner?state.session?.loginid:state.playerSession?.loginid;
+    if(current!==account||board.accountId!==(current??null))return;
+    set({coreForecasts:Array.isArray(board.forecasts)?board.forecasts:[],coreForecastBoard:board.ranking?{policy:String((board.ranking as {policy?:string}).policy??'digit-forecast-v2'),...board.ranking,calibration:board.calibration??board.ranking.calibration}:null});
+  }catch{set({coreForecasts:[],coreForecastBoard:null});}
+}
 async function refreshCorePredictions():Promise<void>{
   if(corePollingBusy||document.hidden)return;
   corePollingBusy=true;
@@ -1789,7 +1805,8 @@ async function refreshCorePredictions():Promise<void>{
     const current=state.owner?state.session?.loginid:state.playerSession?.loginid;
     if(current!==account||response.accountId!==(current??null))return;
     set({coreCandidates:Array.isArray(response.candidates)?response.candidates:[],coreAutoEnabled:response.autoEnabled===true});
-  }catch{set({coreCandidates:[],coreAutoEnabled:false});}
+    await refreshCoreForecasts(account);
+  }catch{set({coreCandidates:[],coreAutoEnabled:false,coreForecasts:[],coreForecastBoard:null});}
   finally{corePollingBusy=false;}
 }
 function startCorePredictions(){
@@ -2140,10 +2157,59 @@ export async function cashOutAllAccountOpenContracts(): Promise<AccountCashOutAl
   return api('/api/auth/close-all-open-contracts', { method: 'POST' });
 }
 
+export type DigitContractKind = 'over' | 'under' | 'even' | 'odd' | 'matches' | 'differs';
+export interface CoreForecastLite {
+  forecastId: string;
+  market: string;
+  display: string;
+  kind: DigitContractKind;
+  barrier: number | null;
+  digit: number | null;
+  label: string;
+  probability: number;
+  baseProbability: number;
+  confidence: number;
+  samples: number;
+  recentSamples: number;
+  historicalFrequency: number;
+  recentFrequency: number;
+  volatility: number;
+  regime: string;
+  trend: string;
+  transitionSamples: number;
+  payoutRatio: number | null;
+  payoutSource: 'estimate' | 'live_quote' | 'none';
+  breakeven: number | null;
+  edge: number | null;
+  expectedROI: number | null;
+  edgeVerified: boolean;
+  actionable: boolean;
+  status: string;
+  reason: string;
+  at: number;
+  cutoff: { epoch: number; quote: number; digit: number; sequence?: number; segment?: string };
+}
+export interface CoreForecastBoardState {
+  policy: string;
+  status: string;
+  reason: string;
+  total: number;
+  actionable: number;
+  priced: number;
+  verified: number;
+  counts: Record<string, number>;
+  best: CoreForecastLite | null;
+  bestOpportunity: CoreForecastLite | null;
+  bestOverUnder: CoreForecastLite | null;
+  bestEvenOdd: CoreForecastLite | null;
+  bestMatches: CoreForecastLite | null;
+  bestDiffers: CoreForecastLite | null;
+  calibration?: { settled: number; wins: number; accuracy: number | null; expectedAccuracy: number | null; brier: number | null; baselineBrier: number | null; pending: number };
+}
 export interface ManualOrder {
   expectedAccountId?: string;
   market: string;
-  direction: 'over' | 'under';
+  direction: DigitContractKind;
   barrier: number;
   stake: number;
   estWin: number;
@@ -2154,6 +2220,8 @@ export interface ManualOrder {
   rangerAutomation?: boolean;
   /** Optional minimum server-estimated edge, expressed as a fraction. */
   minEdge?: number | null;
+  /** Optional minimum forecast probability for Auto, expressed as a fraction. */
+  minProbability?: number | null;
   /** Snapshot shown on the cow when submitted; display metadata only, never a risk input. */
   cowDisplay?: { edge: number | null; confidence: number | null; shownAt: number; brainPick?: boolean; shotTick?: { quote: number; digit: number; epoch: number } | null } | null;
   /** Stable for one operator action so retries can never create a second buy. */
@@ -2165,7 +2233,7 @@ export interface ManualTradePreview {
   expiresAt: number;
   order: {
     market: string;
-    direction: 'over' | 'under';
+    direction: DigitContractKind;
     barrier: number;
     stake: number;
     entryMode: ManualOrder['entryMode'];
@@ -2236,7 +2304,7 @@ export async function confirmManualTrade(previewId: string, idempotencyKey: stri
 
 export async function previewPlayerTrade(order: ManualOrder): Promise<ManualTradePreview> {
   const raw = await api<{
-    previewId: string; expiresAt: number; order: { market: string; direction: 'over' | 'under'; barrier: number; stake: number };
+    previewId: string; expiresAt: number; order: { market: string; direction: DigitContractKind; barrier: number; stake: number };
     quote: { ask: number; payout: number }; edge: number;
     account: { balance: number; currency: string; mode: 'demo' | 'real' };
   }>('/api/player/trade/preview', { method: 'POST', body: JSON.stringify(order) });

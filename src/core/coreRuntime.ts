@@ -1,4 +1,8 @@
-import { rankCoreCandidates, findCoreDecision, isCorePastureCandidate, type CoreLessonEvidence, type CoreDirection } from './predictionEngine.ts';
+import {
+  rankCoreCandidates, findCoreDecision, isCorePastureCandidate, rankCoreForecasts, rankCoreForecastBoard,
+  CoreForecastBoard, CORE_FORECAST_POLICY, type CoreLessonEvidence, type CoreDirection, type CoreForecast,
+  type CoreForecastKind, type CoreForecastBoardSummary,
+} from './predictionEngine.ts';
 import { CoreResearch } from './coreResearch.ts';
 import type { MarketRegistry } from './marketState.ts';
 import type { CoreEvidenceStore } from './coreEvidenceStore.ts';
@@ -6,12 +10,14 @@ import type { CoreEvidenceStore } from './coreEvidenceStore.ts';
 /** Account lessons are refreshed off the quote/buy path. */
 export class CoreRuntime {
  readonly research: CoreResearch;
+ readonly forecasts: CoreForecastBoard;
  private registry:MarketRegistry;
  private evidence:CoreEvidenceStore;
  private accounts=new Map<string,{lessons:CoreLessonEvidence[];at:number;busy:boolean}>();
  private timer:ReturnType<typeof setInterval>;
  constructor(registry:MarketRegistry,evidence:CoreEvidenceStore){
   this.registry=registry;this.evidence=evidence;
+  this.forecasts=new CoreForecastBoard();
   this.research=new CoreResearch(()=>registry.coreMarkets(),evidence);
   this.timer=setInterval(()=>{void evidence.drainEvidenceJobs(4).catch(()=>{});for(const [id,value] of this.accounts)if(Date.now()-value.at>15000)void this.refresh(id);},5000);this.timer.unref();
  }
@@ -36,5 +42,23 @@ export class CoreRuntime {
   const input=this.registry.coreMarkets().find(item=>item.symbol===market);
   return input?findCoreDecision(input,direction,barrier,this.lessons(accountId)):null;
  }
+ /** All 40 forecasts for every market with usable ticks, on one snapshot. */
+ allForecasts(accountId?:string):CoreForecast[]{
+  const forecasts=rankCoreForecasts(this.registry.coreMarkets(),accountId?this.lessons(accountId):[],Date.now());
+  this.forecasts.capture(forecasts);
+  return forecasts;
+ }
+ /** Comparing all 40 contracts plus their best-per-family picks. */
+ board(accountId?:string):{forecasts:CoreForecast[];ranking:CoreForecastBoardSummary;calibration:ReturnType<CoreForecastBoard['summary']>;policy:typeof CORE_FORECAST_POLICY}{
+  const forecasts=this.allForecasts(accountId);
+  return {forecasts,ranking:rankCoreForecastBoard(forecasts),calibration:this.forecasts.summary(),policy:CORE_FORECAST_POLICY};
+ }
+ /** A single forecast for a contract family, or null when data is unavailable. */
+ forecast(accountId:string|undefined,market:string,kind:CoreForecastKind,barrier:number|null):CoreForecast|null{
+  return this.allForecasts(accountId).find(item=>item.market===market&&item.kind===kind&&item.barrier===barrier)??null;
+ }
+ /** Records a real settled digit so pending forecasts are scored, never fabricated. */
+ settleDigit(market:string,digit:number):number{
+  return this.forecasts.settle(market,digit);
+ }
 }
-
