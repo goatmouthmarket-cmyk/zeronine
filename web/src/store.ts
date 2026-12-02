@@ -2168,6 +2168,8 @@ export interface CoreForecastLite {
   label: string;
   probability: number;
   baseProbability: number;
+  probabilityEdge: number;
+  verdict: 'green' | 'red' | 'flat';
   confidence: number;
   samples: number;
   recentSamples: number;

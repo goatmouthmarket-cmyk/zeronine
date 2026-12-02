@@ -179,3 +179,17 @@ test('historical seeds never enter live transitions or live samples', () => {
   assert.equal(afterGap.newSegment, true);
   assert.equal(afterGap.feedInterrupted, true);
 });
+
+test('every contract carries a green/red/flat verdict against its fair odds', () => {
+  const forecasts = rankCoreForecasts([market(Array.from({ length: 200 }, (_, i) => i % 10 === 0 ? 7 : i % 10))], [], NOW);
+  for (const forecast of forecasts) {
+    assert.ok(['green', 'red', 'flat'].includes(forecast.verdict));
+    assert.ok(Math.abs(forecast.probabilityEdge - (forecast.probability - forecast.baseProbability)) < 1e-12);
+    assert.equal(forecast.verdict, forecast.probabilityEdge >= .01 ? 'green' : forecast.probabilityEdge <= -.01 ? 'red' : 'flat');
+  }
+  const board = rankCoreForecastBoard(forecasts, NOW);
+  assert.equal(board.green + board.red + board.flat, forecasts.length);
+  assert.ok(board.green > 0, 'a concentrated digit makes some contracts favoured');
+  // The board explains itself with signal counts instead of a bare hold.
+  assert.match(board.reason, /favoured|against|contract/i);
+});

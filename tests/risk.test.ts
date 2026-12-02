@@ -55,7 +55,9 @@ test('explicit manual trades bypass strategy caps while automated trades retain 
   const order = { stake: 1, settings, balance: 100, context, lastTradeAt: 0, tradeGapMs: 0, now: Date.now() };
   assert.match(riskCheck(order).reason, /max drawdown/);
   assert.deepEqual(riskCheck({ ...order, skipStrategyCaps: true }), { ok: true, reason: 'ok' });
-  assert.match(riskCheck({ ...order, stake: 31, skipStrategyCaps: true }).reason, /insufficient balance/);
+  // There is no internal percentage reserve: the whole reported balance is
+  // usable and only the broker's balance check can reject the order.
+  assert.deepEqual(riskCheck({ ...order, stake: 31, skipStrategyCaps: true }), { ok: true, reason: 'ok' });
 });
 
 test('profit lock preserves 75% of a bot-run profit peak and leaves only the remainder riskable', async () => {

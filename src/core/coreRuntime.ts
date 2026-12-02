@@ -53,9 +53,12 @@ export class CoreRuntime {
   const forecasts=this.allForecasts(accountId);
   return {forecasts,ranking:rankCoreForecastBoard(forecasts),calibration:this.forecasts.summary(),policy:CORE_FORECAST_POLICY};
  }
- /** A single forecast for a contract family, or null when data is unavailable. */
- forecast(accountId:string|undefined,market:string,kind:CoreForecastKind,barrier:number|null):CoreForecast|null{
-  return this.allForecasts(accountId).find(item=>item.market===market&&item.kind===kind&&item.barrier===barrier)??null;
+   /** A single forecast for a contract family, or null when data is unavailable. */
+  forecast(accountId:string|undefined,market:string,kind:CoreForecastKind,barrier:number|null):CoreForecast|null{
+  // Parity contracts have no barrier. Orders still carry 0 so the broker
+  // proposal and the single-open guard keep one shape, so normalise here.
+  const wanted=kind==='even'||kind==='odd'?null:barrier;
+  return this.allForecasts(accountId).find(item=>item.market===market&&item.kind===kind&&item.barrier===wanted)??null;
  }
  /** Records a real settled digit so pending forecasts are scored, never fabricated. */
  settleDigit(market:string,digit:number):number{

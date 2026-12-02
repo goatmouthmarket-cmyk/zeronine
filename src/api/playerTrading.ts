@@ -353,7 +353,7 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     if(user){void core.refresh(user.accountId);void core.research.restore(user.accountId).catch(()=>{});}
     const board=core.board(user?.accountId);
     return {engineVersion:'core-v1',accountId:user?.accountId??null,candidates:core.candidates(user?.accountId),autoEnabled:user?core.research.snapshot(user.accountId).autoEnabled:false,
-      forecast:{policy:board.policy,status:board.ranking.status,reason:board.ranking.reason,total:board.ranking.total,actionable:board.ranking.actionable,priced:board.ranking.priced,verified:board.ranking.verified,counts:board.ranking.counts,bestOverUnder:board.ranking.bestOverUnder,bestEvenOdd:board.ranking.bestEvenOdd,bestMatches:board.ranking.bestMatches,bestDiffers:board.ranking.bestDiffers,bestOpportunity:board.ranking.bestOpportunity,calibration:board.calibration}};
+      forecast:{policy:board.policy,status:board.ranking.status,reason:board.ranking.reason,total:board.ranking.total,actionable:board.ranking.actionable,priced:board.ranking.priced,verified:board.ranking.verified,green:board.ranking.green,red:board.ranking.red,flat:board.ranking.flat,counts:board.ranking.counts,bestOverUnder:board.ranking.bestOverUnder,bestEvenOdd:board.ranking.bestEvenOdd,bestMatches:board.ranking.bestMatches,bestDiffers:board.ranking.bestDiffers,bestOpportunity:board.ranking.bestOpportunity,calibration:board.calibration}};
   });
   // The full 40-contract board. Forecasts are produced even when no contract
   // is actionable, and every comparison uses one snapshot per market.
@@ -585,9 +585,9 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     if (!user) return fail(reply, 401, 'player session required');
     const body = (req.body ?? {}) as { previewId?: unknown; idempotencyKey?: unknown; confirmRealFunds?: unknown };
     const preview = typeof body.previewId === 'string' ? previews.get(body.previewId) : undefined;
-    if (!preview || preview.expiresAt <= Date.now()) return fail(reply, 409, 'quote review expired');
-    if (preview.accountId !== user.accountId) return fail(reply, 403, 'quote belongs to another account');
-    if (preview.mode === 'real' && body.confirmRealFunds !== true) return fail(reply, 403, 'real-money confirmation required');
+    if (!preview || preview.expiresAt <= Date.now()) return fail(reply, 409, 'quote review expired; preview the trade again', { code: 'quote_expired' });
+    if (preview.accountId !== user.accountId) return fail(reply, 403, 'quote belongs to another account', { code: 'application_restriction' });
+    if (preview.mode === 'real' && body.confirmRealFunds !== true) return fail(reply, 403, 'real-money confirmation required', { code: 'application_restriction' });
     if (typeof body.idempotencyKey !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(body.idempotencyKey)) return fail(reply, 400, 'valid idempotency key required');
     previews.delete(body.previewId as string);
     const order = preview.order;
@@ -596,7 +596,7 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     let boughtContractId: string | null = null;
     try {
       const info = await account(user.accountId, user.token);
-      if (info.mode !== preview.mode || !registry.snapshot(order.market).fresh) return fail(reply, 409, 'account or market changed');
+      if (info.mode !== preview.mode || !registry.snapshot(order.market).fresh) return fail(reply, 409, 'account or market changed', { code: 'market_unavailable' });
       const settings = getSettings();
       const riskState = await store.riskSnapshot(user.accountId, info.balance);
       const risk = riskCheck({ stake: order.stake, settings, balance: info.balance,
@@ -636,7 +636,7 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
         return fail(reply, 409, `quote edge ${(entryEdge * 100).toFixed(1)}% is below your ${(order.minEdge * 100).toFixed(1)}% minimum`, { code: 'below_min_edge' });
       }
       try { reservation = await store.reserve(user.accountId, body.idempotencyKey, { ...order, mode: info.mode }); }
-      catch { return fail(reply, 409, 'account has an open or uncertain contract'); }
+      catch { return fail(reply, 409, 'account has an open or uncertain contract', { code: 'open_contract' }); }
       if (client.connectedAccountId !== user.accountId) throw new Error('connected account changed');
       if ((await client.getOpenContractIds()).size > 0) throw new Error('Deriv account already has an open contract');
       buyAttempted = true;
@@ -649,13 +649,17 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
 
       monitor(user.accountId, client);
       return { ok: true, reservationId: reservation, contractId: bought.contractId, ask: bought.buyPrice, payout: bought.payout };
-    } catch {
+    } catch (error) {
       if (reservation) {
         if (buyAttempted) { try { await store.markUnknown(user.accountId, reservation, boughtContractId); } catch { /* retain the active reservation */ } }
         else await store.cancelBeforeBuy(user.accountId, reservation);
       }
       auditCoreAttempt(user.accountId,order,buyAttempted?'uncertain':'confirm_rejected',reservation,boughtContractId);
-      return fail(reply, buyAttempted ? 502 : 409, buyAttempted ? 'purchase outcome uncertain; account remains locked for reconciliation' : 'trade was not submitted');
+      if (buyAttempted) return fail(reply, 502, 'purchase outcome uncertain; account remains locked for reconciliation', { code: 'broker_rejection' });
+      const reason = error instanceof Error && error.message ? `trade was not submitted: ${error.message}` : 'trade was not submitted';
+      // Name the broker/connection failure instead of a generic hold-back.
+      const code = error instanceof Error && /open contract/i.test(error.message) ? 'open_contract' : 'connection_failure';
+      return fail(reply, 409, reason, { code });
     }
   });
 

@@ -6072,6 +6072,8 @@ function leanCoreForecast(forecast: CoreForecastLite) {
     label: forecast.label,
     probability: forecast.probability,
     baseProbability: forecast.baseProbability,
+    probabilityEdge: forecast.probabilityEdge,
+    verdict: forecast.verdict,
     confidence: forecast.confidence,
     samples: forecast.samples,
     recentSamples: forecast.recentSamples,

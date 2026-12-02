@@ -339,6 +339,10 @@ export interface CoreForecast {
   label: string;
   probability: number;
   baseProbability: number;
+  /** probability - the fair (uniform) probability of that contract. */
+  probabilityEdge: number;
+  /** Directional signal: green favours the contract, red is against it. */
+  verdict: 'green' | 'red' | 'flat';
   confidence: number;
   sampleQuality: number;
   samples: number;
@@ -525,6 +529,10 @@ export function rankCoreForecasts(
       else if (kind === 'matches') probability = profile.smoothed[barrier!];
       else probability = 1 - profile.smoothed[barrier!];
       probability = clamp(decision?.probability ?? probability, .001, .999);
+      // The verdict compares the forecast with the fair odds of the contract, so
+      // every one of the 40 gets a visible signal even before a payout is quoted.
+      const probabilityEdge = probability - definition.baseProbability;
+      const verdict: CoreForecast['verdict'] = probabilityEdge >= .01 ? 'green' : probabilityEdge <= -.01 ? 'red' : 'flat';
       const historicalFrequency = kind === 'even'
         ? profile.counts.reduce((sum, count, digit) => digit % 2 === 0 ? sum + count : sum, 0) / profile.samples
         : kind === 'odd'
@@ -570,7 +578,7 @@ export function rankCoreForecasts(
           last.sequence ?? last.epoch, kind, barrier ?? 'all'].join(':'),
         market: market.symbol, display: market.display || market.symbol, kind,
         barrier, digit: definition.digit, label: definition.label,
-        probability, baseProbability: definition.baseProbability, confidence, sampleQuality: confidenceBase,
+        probability, baseProbability: definition.baseProbability, probabilityEdge, verdict, confidence, sampleQuality: confidenceBase,
         samples: profile.samples, recentSamples: profile.recentSamples,
         historicalFrequency, recentFrequency, entropy: profile.entropy, volatility: profile.volatility,
         regime: profile.regime, trend: profile.trend,
@@ -602,6 +610,10 @@ export interface CoreForecastBoardSummary {
   priced: number;
   verified: number;
   actionable: number;
+  /** Contracts the digit distribution favours / is against. */
+  green: number;
+  red: number;
+  flat: number;
   stale: number;
   insufficient: number;
   counts: Record<CoreForecastKind, number>;
@@ -623,6 +635,9 @@ export function rankCoreForecastBoard(forecasts: readonly CoreForecast[], now = 
   const actionable = forecasts.filter(forecast => forecast.actionable).length;
   const stale = forecasts.filter(forecast => forecast.status === 'stale_market').length;
   const insufficient = forecasts.filter(forecast => forecast.status === 'insufficient_data').length;
+  const green = forecasts.filter(forecast => forecast.verdict === 'green').length;
+  const red = forecasts.filter(forecast => forecast.verdict === 'red').length;
+  const flat = forecasts.filter(forecast => forecast.verdict === 'flat').length;
   const markets = new Set(forecasts.map(forecast => forecast.market)).size;
   const bestOpportunity = forecasts.filter(forecast => forecast.actionable)
     .sort((a, b) => (b.expectedROI ?? -Infinity) - (a.expectedROI ?? -Infinity) || b.probability - a.probability)[0] ?? null;
@@ -637,12 +652,12 @@ export function rankCoreForecastBoard(forecasts: readonly CoreForecast[], now = 
     : 'predictions_available';
   const reason = status === 'analysing' ? 'Waiting for the first ticks from the market feed.'
     : status === 'stale_market' ? 'The feed is stale, so these are historical forecasts only.'
-    : status === 'opportunity_available' ? 'A contract passes the payout, edge and pool safeguards.'
+    : status === 'opportunity_available' ? actionable + ' contract' + (actionable === 1 ? '' : 's') + ' pass' + (actionable === 1 ? 'es' : '') + ' the payout, edge and pool safeguards.'
     : status === 'insufficient_data' ? 'Not enough digits yet; forecasts stay provisional.'
-    : status === 'checking_quote' ? 'Forecasts exist, but no payout quote is available to verify an edge.'
-    : status === 'no_positive_edge' ? 'Every priced contract has a zero or negative payout-adjusted edge.'
-    : 'Forecasts are available; none passes every execution safeguard.';
-  return { at: now, total: forecasts.length, markets, priced, verified, actionable, stale, insufficient,
+    : status === 'checking_quote' ? green + ' of ' + forecasts.length + ' contracts are favoured by the digits, but no payout quote is available to price an edge yet.'
+    : status === 'no_positive_edge' ? green + ' favoured, ' + red + ' against; every priced contract has a zero or negative payout-adjusted edge.'
+    : green + ' favoured, ' + red + ' against; none passes every execution safeguard.';
+  return { at: now, total: forecasts.length, markets, priced, verified, actionable, green, red, flat, stale, insufficient,
     counts, status, reason, best, bestOpportunity,
     bestOverUnder: rankBy(forecasts, forecast => forecast.kind === 'over' || forecast.kind === 'under'),
     bestEvenOdd: rankBy(forecasts, pairable),

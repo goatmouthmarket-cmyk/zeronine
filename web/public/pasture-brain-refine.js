@@ -1180,18 +1180,59 @@
     probability.textContent = forecast ? (Number(forecast.probability) * 100).toFixed(1) + '%' : '--';
     const edge = document.createElement('small');
     if (!forecast) {
+      row.dataset.verdict = 'flat';
       edge.textContent = 'no forecast';
       edge.dataset.tone = 'new';
-    } else if (!Number.isFinite(forecast.edge)) {
-      edge.textContent = forecast.payoutSource === 'none' ? 'quote needed' : 'no edge';
-      edge.dataset.tone = 'new';
     } else {
-      edge.textContent = 'edge ' + (forecast.edge >= 0 ? '+' : '') + (forecast.edge * 100).toFixed(1) + '%';
-      edge.dataset.tone = forecast.edge > 0 ? 'good' : 'bad';
+      const verdict = forecast.verdict === 'green' ? 'green' : forecast.verdict === 'red' ? 'red' : 'flat';
+      const fair = Number(forecast.baseProbability);
+      const prefix = forecast.actionable ? 'BET NOW' : verdict === 'green' ? 'GREEN' : verdict === 'red' ? 'RED' : 'FLAT';
+      const parts = [prefix];
+      if (Number.isFinite(fair)) parts.push('fair ' + (fair * 100).toFixed(0) + '%');
+      if (Number.isFinite(forecast.edge)) parts.push('edge ' + (forecast.edge >= 0 ? '+' : '') + (forecast.edge * 100).toFixed(1) + '%');
+      else if (forecast.payoutSource === 'none') parts.push('quote needed');
+      edge.textContent = parts.join(' · ');
+      edge.dataset.tone = forecast.actionable ? 'bet' : verdict === 'green' ? 'good' : verdict === 'red' ? 'bad' : 'new';
+      row.dataset.verdict = verdict;
     }
     row.title = forecast ? String(forecast.reason || '') : 'Waiting for enough market data.';
     row.append(name, probability, edge);
     return row;
+  }
+
+  /* Last 20 digits: what actually keeps repeating right now, and by how much
+     it beats the 10% fair share. Read-only, straight from the live feed. */
+  function renderRecentEdge(forecasts) {
+    const node = $('brainRecentEdge');
+    if (!node) return;
+    const api = bridge();
+    if (!api || typeof api.recentWindow !== 'function') { node.hidden = true; return; }
+    const market = String((forecasts[0] && forecasts[0].market) || '');
+    const window = api.recentWindow(market, 20);
+    const digits = window && Array.isArray(window.digits) ? window.digits : [];
+    if (!market || digits.length < 5) { node.hidden = true; return; }
+    node.hidden = false;
+    const counts = Array.from({ length: 10 }, () => 0);
+    for (const digit of digits) counts[digit]++;
+    const hottest = counts.reduce((best, count, digit) => count > counts[best] ? digit : best, 0);
+    const cold = counts.reduce((best, count, digit) => count < counts[best] ? digit : best, 0);
+    const even = digits.reduce((sum, digit) => sum + (digit % 2 === 0 ? 1 : 0), 0);
+    const share = counts[hottest] / digits.length;
+    const gap = share - .1;
+    node.dataset.verdict = gap >= .05 ? 'green' : gap <= -.05 ? 'red' : 'flat';
+    const head = document.createElement('b');
+    head.textContent = 'LAST 20 · ' + market;
+    const line = document.createElement('span');
+    line.textContent = 'hottest ' + hottest + ' ×' + counts[hottest] + ' (' + (share * 100).toFixed(0) + '%' +
+      ', ' + (gap >= 0 ? '+' : '') + (gap * 100).toFixed(0) + ' pts vs 10%) · coldest ' + cold + ' ×' + counts[cold] +
+      ' · even ' + even + '/' + digits.length + ' · ' + (even >= digits.length - even ? 'Even leads' : 'Odd leads');
+    const hint = document.createElement('small');
+    hint.textContent = gap >= .05
+      ? 'Digits repeat more than fair odds: Matches ' + hottest + ' is the favoured repeat, Differs ' + hottest + ' the fade.'
+      : gap <= -.05
+        ? 'Digits repeat less than fair odds: Differs ' + hottest + ' is favoured, Matches ' + hottest + ' is the fade.'
+        : 'The last 20 digits are close to fair; no digit stands out yet.';
+    node.replaceChildren(head, line, hint);
   }
 
   function renderForecastBoard() {
@@ -1204,7 +1245,12 @@
     const ranking = data.ranking || {};
     const statusText = String(data.status || 'analysing').replace(/_/g, ' ').toUpperCase();
     const status = $('brainForecastStatus'), reason = $('brainForecastReason');
-    if (status) { status.textContent = statusText; status.dataset.state = String(data.status || ''); }
+    // A priced opportunity is named as one; otherwise the board reports the
+    // live green/red split so it never reads as a bare hold.
+    const green = Number(ranking.green || 0), red = Number(ranking.red || 0);
+    const live = ['checking_quote', 'no_positive_edge', 'predictions_available'].includes(String(data.status || '')) && (green + red) > 0;
+    const statusLabel = live ? green + ' GREEN · ' + red + ' RED' : statusText;
+    if (status) { status.textContent = statusLabel; status.dataset.state = String(data.status || ''); }
     if (reason) reason.textContent = String(data.reason || ranking.reason || 'Waiting for the first ticks.');
     const best = $('brainForecastBest');
     if (best) {
@@ -1219,9 +1265,10 @@
       best.dataset.state = opportunity ? 'opportunity' : 'none';
       best.append(head, line);
     }
+    const forecasts = Array.isArray(data.forecasts) ? data.forecasts : [];
+    renderRecentEdge(forecasts);
     const groups = $('brainForecastGroups');
     if (!groups) return;
-    const forecasts = Array.isArray(data.forecasts) ? data.forecasts : [];
     const families = [
       ['overUnder', 'Over / Under', ['over', 'under']],
       ['parity', 'Even / Odd', ['even', 'odd']],
@@ -1290,7 +1337,11 @@
     const groups = document.createElement('div');
     groups.id = 'brainForecastGroups';
     groups.className = 'brain-forecast-groups';
-    section.append(head, reason, best, groups);
+    const recent = document.createElement('div');
+    recent.id = 'brainRecentEdge';
+    recent.className = 'brain-recent-edge';
+    recent.hidden = true;
+    section.append(head, reason, best, recent, groups);
     mind.insertBefore(section, mind.firstChild);
     renderForecastBoard();
   }

@@ -1450,3 +1450,28 @@ body.brain-zoomed #rangerBrainBubble { display: none !important; }
   line-height: 1.35;
   color: #7d6749;
 }
+#brainForecastBoard .brain-forecast-row[data-verdict="green"] .brain-forecast-name { color: #1f6b40; }
+#brainForecastBoard .brain-forecast-row[data-verdict="red"] .brain-forecast-name { color: #8f3a30; }
+#brainForecastBoard .brain-forecast-row small[data-tone="bet"] {
+  color: #06522c;
+  background: #9df0b9;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+#brainForecastBoard .brain-recent-edge {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f6f1e4;
+  border: 1px solid #e4d6b8;
+  font-size: 8.5px;
+  line-height: 1.4;
+  color: #4b3a20;
+}
+#brainForecastBoard .brain-recent-edge[data-verdict="green"] { background: #e9f7ec; border-color: #b7e2c2; }
+#brainForecastBoard .brain-recent-edge[data-verdict="red"] { background: #fbecea; border-color: #e7c2bb; }
+#brainForecastBoard .brain-recent-edge b { font-size: 8px; letter-spacing: .07em; color: #6b5330; }
+#brainForecastBoard .brain-recent-edge small { font-size: 8px; color: #7c674a; }
