@@ -107,3 +107,20 @@ body.ranger-auto-menu-open #coreResearchHud,body.ghost-details-open #coreResearc
 @media(max-height:500px){.crh-panel{padding:8px;gap:5px}.crh-status{font-size:9px}.crh-content{gap:4px}}
 @media(prefers-reduced-motion:reduce){.is-running .crh-mini i,.is-running .crh-scan{animation:none;opacity:.75}.is-running .crh-mini img,.is-shooting .crh-shot{animation:none}}
 
+
+/* Icon launcher: the research scout is one round button, not a banner strip.
+   The status text lives in the dropdown header; only the dot shows here. */
+#coreResearchHud{width:auto}
+#coreResearchHud .crh-banner{position:relative;width:58px;height:58px;min-height:58px;padding:3px;gap:0;justify-content:center;border-radius:50%;box-shadow:0 3px 0 #a98b5d,0 6px 16px #193e2926}
+#coreResearchHud .crh-mini{position:absolute;inset:4px;flex:none;width:auto;height:auto;border-radius:50%;overflow:hidden}
+#coreResearchHud .crh-mini img{width:100%;height:100%}
+#coreResearchHud .crh-banner-copy,#coreResearchHud .crh-chevron{display:none}
+#coreResearchHud .crh-banner::after{content:'';position:absolute;right:1px;bottom:1px;width:12px;height:12px;border:2px solid #fff7e7;border-radius:50%;background:#9aa88f}
+#coreResearchHud.is-running .crh-banner::after{background:#2fb65f}
+#coreResearchHud.is-shooting .crh-banner::after{background:#e2b53d}
+#coreResearchHud.is-sleeping .crh-banner::after{background:#9aa88f}
+#coreResearchHud.is-open .crh-banner{box-shadow:0 0 0 3px #ffcf5e88,0 4px 14px #193e2933}
+@media(max-width:999.98px){
+  #coreResearchHud{width:auto}
+  #coreResearchHud .crh-banner{width:50px;height:50px;min-height:50px;padding:2px}
+}

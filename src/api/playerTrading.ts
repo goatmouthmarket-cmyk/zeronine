@@ -636,7 +636,14 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
         return fail(reply, 409, `quote edge ${(entryEdge * 100).toFixed(1)}% is below your ${(order.minEdge * 100).toFixed(1)}% minimum`, { code: 'below_min_edge' });
       }
       try { reservation = await store.reserve(user.accountId, body.idempotencyKey, { ...order, mode: info.mode }); }
-      catch { return fail(reply, 409, 'account has an open or uncertain contract', { code: 'open_contract' }); }
+      catch (error) {
+        // Only the single-active-contract unique index means "already open".
+        // Any other database refusal names itself instead of blaming a contract.
+        if ((error as { code?: string }).code === '23505') return fail(reply, 409, 'account has an open or uncertain contract', { code: 'open_contract' });
+        const detail = error instanceof Error && error.message ? error.message : 'reservation unavailable';
+        console.warn('[player trading] reservation failed:', detail);
+        return fail(reply, 503, `trade could not be reserved: ${detail}`, { code: 'application_restriction' });
+      }
       if (client.connectedAccountId !== user.accountId) throw new Error('connected account changed');
       if ((await client.getOpenContractIds()).size > 0) throw new Error('Deriv account already has an open contract');
       buyAttempted = true;

@@ -18,6 +18,7 @@ export type AccountRisk = { mode: 'base' | 'recovering'; streak: number; debt: n
 
 const sessionHash = (secret: string): string => createHash('sha256').update(secret).digest('hex');
 const validSecret = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+let digitDirectionsReady: Promise<void> | null = null;
 const validRoomId = (value: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 /** Change only the endpoint and project-qualified login; keep the secret in Railway. */
@@ -347,12 +348,40 @@ export class MultiplayerStore {
   /** Unique account and request constraints serialize even across server processes. */
   async reserve(accountId: string, requestId: string, order: { market: string; direction: 'over' | 'under' | 'even' | 'odd' | 'matches' | 'differs'; barrier: number; stake: number; mode: 'demo' | 'real' }): Promise<string> {
     if (!accountId || !requestId || requestId.length > 128) throw new Error('account and idempotency key required');
-    const result = await this.pool.query<{ id: string }>(
+    const insert = () => this.pool.query<{ id: string }>(
       `insert into multiplayer_private.contracts(account_id, idempotency_key, status, market, direction, barrier, stake, mode)
        values ($1, $2, 'purchasing', $3, $4, $5, $6, $7) returning id`,
       [accountId, requestId, order.market, order.direction, order.barrier, order.stake, order.mode],
     );
-    return result.rows[0].id;
+    try {
+      return (await insert()).rows[0].id;
+    } catch (error) {
+      // Installations created before digit contracts only allow over/under in
+      // the direction check. Repair that check once, then retry this insert.
+      if ((error as { code?: string }).code === '23514' && /direction/i.test(String((error as Error).message ?? ''))) {
+        await this.allowDigitDirections();
+        return (await insert()).rows[0].id;
+      }
+      throw error;
+    }
+  }
+
+  /** Idempotent repair for the contracts.direction check constraint. */
+  private allowDigitDirections(): Promise<void> {
+    if (!digitDirectionsReady) {
+      digitDirectionsReady = this.withTransaction(async client => {
+        await client.query('select pg_advisory_xact_lock(720911)');
+        const existing = await client.query<{ def: string | null }>(
+          `select pg_get_constraintdef(oid) as def from pg_constraint
+           where conrelid='multiplayer_private.contracts'::regclass and conname='contracts_direction_check'`,
+        );
+        if (existing.rows[0]?.def?.includes("'differs'")) return;
+        await client.query('alter table multiplayer_private.contracts drop constraint if exists contracts_direction_check');
+        await client.query(`alter table multiplayer_private.contracts add constraint contracts_direction_check
+          check (direction in ('', 'over', 'under', 'even', 'odd', 'matches', 'differs'))`);
+      }).catch(error => { digitDirectionsReady = null; throw error; });
+    }
+    return digitDirectionsReady;
   }
 
   async markUnknown(accountId: string, id: string, providerContractId: string | null = null): Promise<void> {
