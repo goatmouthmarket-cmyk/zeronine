@@ -768,6 +768,25 @@ function renderManualPaperVisuals(now) {
 let pastureBestValueCow=null,pastureSetupStatusAt=-Infinity,pastureTopPick=null;
 const cowLessonArt=new Image();cowLessonArt.src='/brain-brand.svg';
 function renderPastureSetupStatus(force=false){const now=performance.now();if(!force&&now-pastureSetupStatusAt<500)return;pastureSetupStatusAt=now;const node=$('pastureSetupStatus');if(!node)return;if(typeof innerWidth==='number'&&innerWidth<=999){let top=65;for(const id of ['coreResearchHud','guestBanner']){const element=$(id);if(element&&!element.hidden){const rect=element.getBoundingClientRect();if(rect.width&&rect.height)top=Math.max(top,rect.bottom+6)}}node.style.top=Math.min(innerHeight-80,top)+'px'}else node.style?.removeProperty?.('top');const fresh=contracts.filter(tag=>pastureSetup(tag).state!=='waiting_prices'),best=fresh.filter(tag=>['check_quote','quoted_edge'].includes(pastureSetup(tag).state)).sort((a,b)=>b.score-a.score)[0];const text=best?pastureSetup(best).label+' · '+best.market:!fresh.length?'Waiting for fresh prices':'Waiting · no setup worth checking';if(node.textContent!==text)node.textContent=text;node.dataset.state=best?pastureSetup(best).state:fresh.length?'wait':'waiting_prices';node.title=best?pastureSetup(best).reason:'Payout is assumed until a quote is checked. Waiting does not predict the next digit.';}
+let hudLiveAt=-Infinity;
+// The level card doubles as live market status: it reports the same Core
+// publication the herd is drawn from instead of game-only counters.
+function renderHudLiveStats(force=false){
+ const now=performance.now();
+ if(!force&&now-hudLiveAt<700)return;
+ hudLiveAt=now;
+ const state=lastRoomState||{},feed=state.feed||null,trades=Array.isArray(state.trades)?state.trades:[];
+ const forecasts=Array.isArray(state.coreForecasts)?state.coreForecasts.length:Number(state.forecastCount)||0;
+ const actionable=Array.isArray(state.candidates)?state.candidates.length:0;
+ const settled=trades.filter(trade=>trade&&(trade.status==='won'||trade.status==='lost')).length;
+ const wins=trades.filter(trade=>trade&&trade.status==='won').length;
+ const age=Number.isFinite(Number(feed&&feed.tickAgeMs))?Number(feed.tickAgeMs):null;
+ const write=(id,value)=>{const node=$(id);if(node&&node.textContent!==value)node.textContent=value};
+ write('hudForecasts',forecasts>0?String(forecasts):'--');
+ write('hudActionable',String(actionable));
+ write('hudFeed',state.feedConnected===false?'offline':age===null?'--':age<2500?'live · '+(age/1000).toFixed(1)+'s':'stale · '+Math.round(age/1000)+'s');
+ write('hudTrades',settled>0?settled+' · '+Math.round(wins/settled*100)+'% won':'--');
+}
 function pastureLessonAtClientPoint(x,y){return cows.filter(v=>v.alive&&v!==ghostCow&&v.lessonBadge).map(v=>v.lessonBadge).find(r=>x>=r.x&&x<=r.x+r.width&&y>=r.y&&y<=r.y+r.height)||null}
 let pastureLessonGesture=null;
 function consumePastureLesson(event,focus,badge=pastureLessonAtClientPoint(event.clientX,event.clientY)){if(!badge)return false;event.preventDefault();event.stopImmediatePropagation();if(focus)window.dispatchEvent(new CustomEvent('zeronine:brain-lesson-focus',{detail:{lessonId:badge.lessonId}}));return true}

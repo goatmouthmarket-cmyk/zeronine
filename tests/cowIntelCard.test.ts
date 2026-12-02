@@ -96,3 +96,17 @@ test('the published wire carries the expanded statistics', () => {
   assert.match(html, /id="cowIntelPanel"/);
   assert.match(html, /id="cowIntelBody"/);
 });
+
+test('every helper the animation loop calls is defined in the renderer', () => {
+  const start = source.indexOf('function frame(now)');
+  const end = source.indexOf('requestAnimationFrame(frame)', start);
+  assert.ok(start > 0 && end > start, 'the animation loop is present');
+  const body = source.slice(start, end);
+  const called = new Set([...body.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g)].map(match => match[1]));
+  const keywords = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'typeof', 'new', 'else', 'Math', 'Number', 'String', 'Array', 'Object', 'JSON', 'Date', 'Set', 'Map', 'performance', 'requestAnimationFrame', 'parseInt', 'parseFloat', 'Boolean', '$']);
+  const defined = (name: string) => new RegExp(`function\\s+${name}\\s*\\(`).test(source)
+    || new RegExp(`(?:const|let|var)\\s+${name}\\s*=`).test(source)
+    || new RegExp(`[,{]\\s*${name}\\s*[,:}=]`).test(source);
+  const missing = [...called].filter(name => !keywords.has(name) && !defined(name));
+  assert.deepEqual(missing, [], 'the loop cannot call an undefined renderer helper');
+});
