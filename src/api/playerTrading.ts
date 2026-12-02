@@ -1,5 +1,6 @@
 import { CoreRuntime } from '../core/coreRuntime.ts';
 import { evaluateCoreQuote, type CoreDecision } from '../core/predictionEngine.ts';
+import { classifyCoreForecast } from '../core/signalQuality.ts';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
@@ -353,7 +354,7 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     if(user){void core.refresh(user.accountId);void core.research.restore(user.accountId).catch(()=>{});}
     const board=core.board(user?.accountId);
     return {engineVersion:'core-v1',accountId:user?.accountId??null,candidates:core.candidates(user?.accountId),autoEnabled:user?core.research.snapshot(user.accountId).autoEnabled:false,
-      forecast:{policy:board.policy,status:board.ranking.status,reason:board.ranking.reason,total:board.ranking.total,actionable:board.ranking.actionable,priced:board.ranking.priced,verified:board.ranking.verified,green:board.ranking.green,red:board.ranking.red,flat:board.ranking.flat,counts:board.ranking.counts,bestOverUnder:board.ranking.bestOverUnder,bestEvenOdd:board.ranking.bestEvenOdd,bestMatches:board.ranking.bestMatches,bestDiffers:board.ranking.bestDiffers,bestOpportunity:board.ranking.bestOpportunity,calibration:board.calibration}};
+      forecast:{policy:board.policy,status:board.ranking.status,reason:board.ranking.reason,total:board.ranking.total,actionable:board.ranking.actionable,priced:board.ranking.priced,verified:board.ranking.verified,green:board.ranking.green,red:board.ranking.red,flat:board.ranking.flat,counts:board.ranking.counts,bestOverUnder:board.ranking.bestOverUnder,bestEvenOdd:board.ranking.bestEvenOdd,bestMatches:board.ranking.bestMatches,bestDiffers:board.ranking.bestDiffers,bestOpportunity:board.ranking.bestOpportunity,bestOverall:board.ranking.bestOverall,bestEven:board.ranking.bestEven,bestOdd:board.ranking.bestOdd,bestMatch:board.ranking.bestMatch,bestDiffer:board.ranking.bestDiffer,bestOver:board.ranking.bestOver,bestUnder:board.ranking.bestUnder,tones:board.ranking.tones,ranked:board.ranking.ranked.slice(0,12),calibration:board.calibration}};
   });
   // The full 40-contract board. Forecasts are produced even when no contract
   // is actionable, and every comparison uses one snapshot per market.
@@ -363,7 +364,7 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     if(user)void core.refresh(user.accountId);
     const board=core.board(user?.accountId);
     return {engineVersion:'core-v1',policy:board.policy,accountId:user?.accountId??null,
-      forecasts:board.forecasts,ranking:board.ranking,calibration:board.calibration,
+      forecasts:board.forecasts.map((forecast) => ({ ...forecast, quality: classifyCoreForecast(forecast).tone })),ranking:board.ranking,calibration:board.calibration,
       feed:registry.allSnapshots().map(m=>({symbol:m.symbol,fresh:m.fresh,liveSamples:m.liveSamples,historicalSamples:m.historicalSamples,transitionSamples:m.transitionSamples,volatility:m.volatility,segment:m.segment,interrupted:m.feedInterrupted}))};
   });
   app.get('/api/core/research', async (req, reply) => {

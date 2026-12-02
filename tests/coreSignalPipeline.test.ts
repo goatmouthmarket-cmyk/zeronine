@@ -96,18 +96,34 @@ test('market indicators render from the publication without an actionable candid
     const state = (setup as { state: string }).state;
     const label = (setup as { label: string }).label;
     assert.ok(['check_quote', 'quoted_edge', 'wait'].includes(state), String(kind) + ' has a real setup state, not waiting_prices');
-    assert.match(label, /GREEN|RED|FLAT|BET NOW/, String(kind) + ' shows a prediction label');
+    assert.match(label, /STRONG|WEAK|WATCH|ANALYSING|STALE|BET NOW/, String(kind) + ' shows the shared signal tone');
+    assert.doesNotMatch(label, /GREEN|RED|FLAT/, String(kind) + ' never labels a probability as green or red');
     assert.doesNotMatch(label, /Waiting for prices/, String(kind) + ' is not stuck on WAIT');
   }
-  // The repeated digit is favoured for Matches, and Odd is green while Even is red.
+  // No payout quote exists in this publication, so every contract is WATCH:
+  // a favourite reading of the digits is not a verified green signal.
   const labelOf = (kind: string) => labels.find(([name]) => name === kind)![1] as { state: string; label: string };
-  assert.match(labelOf('MATCHES').label, /GREEN/, 'Matches 7 is green when 7 keeps repeating');
-  assert.match(labelOf('ODD').label, /GREEN/, 'Odd is green when odd digits dominate');
-  assert.match(labelOf('EVEN').label, /RED/, 'Even is red under the same ticks');
-  assert.equal(labelOf('ODD').state, 'check_quote', 'a green forecast is eligible for a quote check');
-  assert.equal(labelOf('EVEN').state, 'wait', 'a red forecast is displayed but not offered for entry');
-  assert.ok(labels.some(([, setup]) => /GREEN/.test((setup as { label: string }).label)));
-  assert.ok(labels.some(([, setup]) => /RED/.test((setup as { label: string }).label)));
+  for (const kind of ['MATCHES', 'ODD', 'EVEN']) {
+    assert.match(labelOf(kind).label, /WATCH/, kind + ' waits for a verified payout');
+    assert.equal(labelOf(kind).state, 'check_quote', kind + ' is offered for a quote check, not a bet');
+  }
+  // Only the server's strong tone produces an executable label.
+  const quoted = signal.forecasts.map(forecast => forecast.kind === 'odd' ? { ...forecast, quality: 'strong' } : forecast);
+  const quotedCtx = vm.createContext({
+    liveMarkets: [], contracts: [], cows: Array.from({ length: 5 }, () => ({ alive: true, contract: null })),
+    target: null, marketTickSequences: new Map(), observeMarketFreshness: () => {}, updateMarketTickSequences: () => {},
+    quoteFreshness: () => ({ fresh: true }), rank: () => {}, updatePastureHighlightTargets: () => {},
+    performance: { now: () => 100 },
+    lastRoomState: { feedConnected: signal.feed.connected, coreForecasts: quoted },
+    Math, Number, String, Array, JSON, Date,
+  });
+  vm.runInContext(between('applyMarkets', 'splitDigits'), quotedCtx);
+  vm.runInContext("applyMarkets([{symbol:'R_100',display:'Volatility 100',fresh:true,recentDigits:[7,7,1,2,7]}],[],[],[],[])", quotedCtx);
+  const quotedLabels = (vm.runInContext('contracts', quotedCtx) as Array<Record<string, unknown>>)
+    .map(contract => [contract.kind, contract.setup as { state: string; label: string }]);
+  const strong = quotedLabels.find(([kind]) => kind === 'ODD')![1] as { state: string; label: string };
+  assert.equal(strong.state, 'quoted_edge', 'a strong tone is the only executable state');
+  assert.match(strong.label, /BET NOW · STRONG/);
   // The herd is bound to the published contracts, so the indicators are visible.
   const assigned = (ctx.cows as Array<{ contract: { kind?: string } | null }>).map(cow => cow.contract?.kind);
   assert.ok(assigned.filter(Boolean).length >= 4);

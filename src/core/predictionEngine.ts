@@ -2,6 +2,8 @@
  * Shared Over/Under decision math. The estimates are hypotheses, not verified odds.
  * No network, persistence, timers, account balances or recovery state live here.
  */
+import { classifyCoreForecast, type CoreSignalTone } from './signalQuality.ts';
+
 export const CORE_ENGINE_VERSION = 'core-v1' as const;
 export const CORE_CONTRACT_POLICY = 'balanced-over-under-v1' as const;
 /** Default pasture pool. All valid contracts remain available for explicit manual analysis. */
@@ -598,13 +600,27 @@ export function rankCoreForecasts(
     a.market.localeCompare(b.market) || a.kind.localeCompare(b.kind) ||
     (a.barrier ?? -1) - (b.barrier ?? -1));
 }
-const rankBy = (forecasts: readonly CoreForecast[], filter: (forecast: CoreForecast) => boolean): CoreForecast | null => {
-  const eligible = forecasts.filter(forecast => filter(forecast) && forecast.payoutRatio !== null && forecast.edge !== null);
-  if (!eligible.length) return null;
-  return eligible.slice().sort((a, b) =>
-    (b.expectedROI ?? -Infinity) - (a.expectedROI ?? -Infinity) ||
-    b.probability - a.probability || b.confidence - a.confidence)[0] ?? null;
-};
+/**
+ * One comparison across every market and contract. A verified positive edge
+ * outranks every unverified read; within a tier the payout-adjusted return
+ * comes first, then the probability lead over fair odds, then probability and
+ * confidence. Weak and stale contracts are never offered as a "best".
+ */
+export function coreOpportunityScore(forecast: CoreForecast): number {
+  const quality = classifyCoreForecast(forecast);
+  if (quality.tone === 'stale') return -Infinity;
+  if (quality.tone === 'analysing') return -Infinity;
+  if (quality.tone === 'strong') return 3e6 + (forecast.expectedROI ?? 0) * 1e5 + forecast.probability * 1e3 + forecast.confidence;
+  if (quality.tone === 'watch') return 1e6 + (forecast.probabilityEdge ?? 0) * 1e5 + forecast.probability * 1e3 + forecast.confidence;
+  // Weak: ranked so the list is complete, but far below anything selectable.
+  return -2e6 + (forecast.edge ?? -1);
+}
+const rankedForecasts = (forecasts: readonly CoreForecast[]): CoreForecast[] =>
+  forecasts.filter(forecast => coreOpportunityScore(forecast) > -Infinity)
+    .sort((a, b) => coreOpportunityScore(b) - coreOpportunityScore(a) ||
+      a.market.localeCompare(b.market) || a.kind.localeCompare(b.kind) || (a.barrier ?? -1) - (b.barrier ?? -1));
+const rankBy = (forecasts: readonly CoreForecast[], filter: (forecast: CoreForecast) => boolean): CoreForecast | null =>
+  rankedForecasts(forecasts.filter(filter)).find(forecast => coreOpportunityScore(forecast) >= 1e6) ?? null;
 export interface CoreForecastBoardSummary {
   at: number;
   total: number;
@@ -619,10 +635,22 @@ export interface CoreForecastBoardSummary {
   stale: number;
   insufficient: number;
   counts: Record<CoreForecastKind, number>;
+  /** Counts of the shared signal tones, so no surface re-derives a colour. */
+  tones: Record<CoreSignalTone, number>;
   status: CoreForecastStatus;
   reason: string;
+  /** Cross-market ranked list: strongest opportunities first. */
+  ranked: CoreForecast[];
   best: CoreForecast | null;
   bestOpportunity: CoreForecast | null;
+  bestOverall: CoreForecast | null;
+  bestEven: CoreForecast | null;
+  bestOdd: CoreForecast | null;
+  bestMatch: CoreForecast | null;
+  bestDiffer: CoreForecast | null;
+  bestOver: CoreForecast | null;
+  bestUnder: CoreForecast | null;
+  /** Family roll-ups kept for existing consumers. */
   bestOverUnder: CoreForecast | null;
   bestEvenOdd: CoreForecast | null;
   bestMatches: CoreForecast | null;
@@ -643,7 +671,10 @@ export function rankCoreForecastBoard(forecasts: readonly CoreForecast[], now = 
   const markets = new Set(forecasts.map(forecast => forecast.market)).size;
   const bestOpportunity = forecasts.filter(forecast => forecast.actionable)
     .sort((a, b) => (b.expectedROI ?? -Infinity) - (a.expectedROI ?? -Infinity) || b.probability - a.probability)[0] ?? null;
-  const best = rankBy(forecasts, () => true);
+  const tones: Record<CoreSignalTone, number> = { strong: 0, weak: 0, watch: 0, analysing: 0, stale: 0 };
+  for (const forecast of forecasts) tones[classifyCoreForecast(forecast).tone]++;
+  const ranked = rankedForecasts(forecasts).slice(0, 20);
+  const bestOverall = rankBy(forecasts, () => true);
   const pairable = (forecast: CoreForecast): boolean => forecast.kind === 'even' || forecast.kind === 'odd';
   const status: CoreForecastStatus = !forecasts.length ? 'analysing'
     : stale === forecasts.length ? 'stale_market'
@@ -656,15 +687,22 @@ export function rankCoreForecastBoard(forecasts: readonly CoreForecast[], now = 
     : status === 'stale_market' ? 'The feed is stale, so these are historical forecasts only.'
     : status === 'opportunity_available' ? actionable + ' contract' + (actionable === 1 ? '' : 's') + ' pass' + (actionable === 1 ? 'es' : '') + ' the payout, edge and pool safeguards.'
     : status === 'insufficient_data' ? 'Not enough digits yet; forecasts stay provisional.'
-    : status === 'checking_quote' ? green + ' of ' + forecasts.length + ' contracts are favoured by the digits, but no payout quote is available to price an edge yet.'
-    : status === 'no_positive_edge' ? green + ' favoured, ' + red + ' against; every priced contract has a zero or negative payout-adjusted edge.'
-    : green + ' favoured, ' + red + ' against; none passes every execution safeguard.';
+    : status === 'checking_quote' ? green + ' of ' + forecasts.length + ' contracts sit above their fair odds, but no payout quote is available to price an edge yet.'
+    : status === 'no_positive_edge' ? green + ' above fair odds, ' + red + ' below; every priced contract has a zero or negative payout-adjusted edge.'
+    : green + ' above fair odds, ' + red + ' below; none passes every execution safeguard.';
+  const bestOverUnder = rankBy(forecasts, forecast => forecast.kind === 'over' || forecast.kind === 'under');
+  const bestEvenOdd = rankBy(forecasts, pairable);
+  const bestMatches = rankBy(forecasts, forecast => forecast.kind === 'matches');
+  const bestDiffers = rankBy(forecasts, forecast => forecast.kind === 'differs');
   return { at: now, total: forecasts.length, markets, priced, verified, actionable, green, red, flat, stale, insufficient,
-    counts, status, reason, best, bestOpportunity,
-    bestOverUnder: rankBy(forecasts, forecast => forecast.kind === 'over' || forecast.kind === 'under'),
-    bestEvenOdd: rankBy(forecasts, pairable),
-    bestMatches: rankBy(forecasts, forecast => forecast.kind === 'matches'),
-    bestDiffers: rankBy(forecasts, forecast => forecast.kind === 'differs') };
+    counts, tones, status, reason, ranked, best: bestOverall, bestOpportunity, bestOverall,
+    bestEven: rankBy(forecasts, forecast => forecast.kind === 'even'),
+    bestOdd: rankBy(forecasts, forecast => forecast.kind === 'odd'),
+    bestMatch: bestMatches,
+    bestDiffer: bestDiffers,
+    bestOver: rankBy(forecasts, forecast => forecast.kind === 'over'),
+    bestUnder: rankBy(forecasts, forecast => forecast.kind === 'under'),
+    bestOverUnder, bestEvenOdd, bestMatches, bestDiffers };
 }
 /** Outcome of one contract for one actual digit. */
 export function coreForecastWon(kind: CoreForecastKind, barrier: number | null, digit: number): boolean {

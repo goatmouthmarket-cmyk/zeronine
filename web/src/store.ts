@@ -2226,6 +2226,7 @@ export interface CoreForecastLite {
   expectedROI: number | null;
   edgeVerified: boolean;
   actionable: boolean;
+  quality?: 'strong' | 'weak' | 'watch' | 'analysing' | 'stale';
   status: string;
   reason: string;
   at: number;
@@ -2242,10 +2243,19 @@ export interface CoreForecastBoardState {
   counts: Record<string, number>;
   best: CoreForecastLite | null;
   bestOpportunity: CoreForecastLite | null;
+  bestOverall?: CoreForecastLite | null;
+  bestEven?: CoreForecastLite | null;
+  bestOdd?: CoreForecastLite | null;
+  bestMatch?: CoreForecastLite | null;
+  bestDiffer?: CoreForecastLite | null;
+  bestOver?: CoreForecastLite | null;
+  bestUnder?: CoreForecastLite | null;
   bestOverUnder: CoreForecastLite | null;
   bestEvenOdd: CoreForecastLite | null;
   bestMatches: CoreForecastLite | null;
   bestDiffers: CoreForecastLite | null;
+  tones?: Record<string, number>;
+  ranked?: CoreForecastLite[];
   calibration?: { settled: number; wins: number; accuracy: number | null; expectedAccuracy: number | null; brier: number | null; baselineBrier: number | null; pending: number };
 }
 export interface ManualOrder {

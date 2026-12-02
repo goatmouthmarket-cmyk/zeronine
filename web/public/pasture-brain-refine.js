@@ -1184,16 +1184,18 @@
       edge.textContent = 'no forecast';
       edge.dataset.tone = 'new';
     } else {
-      const verdict = forecast.verdict === 'green' ? 'green' : forecast.verdict === 'red' ? 'red' : 'flat';
+      // Colour and wording come from the server's one classification; the
+      // probability is shown separately and never decides the tone.
+      const tone = String(forecast.quality || 'analysing');
       const fair = Number(forecast.baseProbability);
-      const prefix = forecast.actionable ? 'BET NOW' : verdict === 'green' ? 'GREEN' : verdict === 'red' ? 'RED' : 'FLAT';
+      const prefix = tone === 'strong' ? 'STRONG' : tone === 'weak' ? 'WEAK' : tone === 'watch' ? 'WATCH' : tone === 'stale' ? 'STALE' : 'ANALYSING';
       const parts = [prefix];
       if (Number.isFinite(fair)) parts.push('fair ' + (fair * 100).toFixed(0) + '%');
-      if (Number.isFinite(forecast.edge)) parts.push('edge ' + (forecast.edge >= 0 ? '+' : '') + (forecast.edge * 100).toFixed(1) + '%');
+      if (Number.isFinite(forecast.edge)) parts.push((forecast.payoutSource === 'live_quote' ? 'verified edge ' : 'est. edge ') + (forecast.edge >= 0 ? '+' : '') + (forecast.edge * 100).toFixed(1) + '%');
       else if (forecast.payoutSource === 'none') parts.push('quote needed');
       edge.textContent = parts.join(' · ');
-      edge.dataset.tone = forecast.actionable ? 'bet' : verdict === 'green' ? 'good' : verdict === 'red' ? 'bad' : 'new';
-      row.dataset.verdict = verdict;
+      edge.dataset.tone = tone === 'strong' ? 'bet' : tone === 'weak' ? 'bad' : tone === 'watch' ? 'good' : 'new';
+      row.dataset.verdict = tone === 'strong' ? 'green' : tone === 'weak' ? 'red' : 'flat';
     }
     row.title = forecast ? String(forecast.reason || '') : 'Waiting for enough market data.';
     row.append(name, probability, edge);
@@ -1247,23 +1249,53 @@
     const status = $('brainForecastStatus'), reason = $('brainForecastReason');
     // A priced opportunity is named as one; otherwise the board reports the
     // live green/red split so it never reads as a bare hold.
-    const green = Number(ranking.green || 0), red = Number(ranking.red || 0);
-    const live = ['checking_quote', 'no_positive_edge', 'predictions_available'].includes(String(data.status || '')) && (green + red) > 0;
-    const statusLabel = live ? green + ' GREEN · ' + red + ' RED' : statusText;
+    const tones = ranking.tones || {};
+    const strong = Number(tones.strong || 0), weak = Number(tones.weak || 0), watch = Number(tones.watch || 0);
+    const live = strong + weak + watch > 0;
+    const statusLabel = live ? strong + ' STRONG · ' + weak + ' WEAK · ' + watch + ' WATCH' : statusText;
     if (status) { status.textContent = statusLabel; status.dataset.state = String(data.status || ''); }
     if (reason) reason.textContent = String(data.reason || ranking.reason || 'Waiting for the first ticks.');
     const best = $('brainForecastBest');
     if (best) {
       best.replaceChildren();
-      const opportunity = ranking.bestOpportunity;
+      const contractName = (pick) => {
+        const kind = String(pick.kind || '');
+        if (kind === 'matches') return 'Matches ' + pick.barrier;
+        if (kind === 'differs') return 'Differs ' + pick.barrier;
+        if (kind === 'over' || kind === 'under') return (kind === 'over' ? 'Over ' : 'Under ') + pick.barrier;
+        return kind === 'even' ? 'Even' : 'Odd';
+      };
+      const picks = [
+        ['BEST OVERALL', ranking.bestOverall || ranking.best],
+        ['BEST EVEN', ranking.bestEven],
+        ['BEST ODD', ranking.bestOdd],
+        ['BEST MATCH', ranking.bestMatch || ranking.bestMatches],
+        ['BEST DIFFER', ranking.bestDiffer || ranking.bestDiffers],
+        ['BEST OVER', ranking.bestOver],
+        ['BEST UNDER', ranking.bestUnder],
+      ];
       const head = document.createElement('b');
-      head.textContent = opportunity ? 'Best opportunity' : 'No actionable contract';
-      const line = document.createElement('span');
-      line.textContent = opportunity
-        ? opportunity.label + ' · ' + opportunity.display + ' · ' + (Number(opportunity.probability) * 100).toFixed(1) + '% · edge ' + (Number(opportunity.edge) * 100).toFixed(1) + '%'
-        : String(ranking.reason || data.reason || 'Forecasts are still building.');
-      best.dataset.state = opportunity ? 'opportunity' : 'none';
-      best.append(head, line);
+      head.textContent = picks.some(([, pick]) => pick) ? 'Best across every market' : 'No qualified opportunity yet';
+      best.dataset.state = picks.some(([, pick]) => pick) ? 'opportunity' : 'none';
+      best.append(head);
+      for (const [label, pick] of picks) {
+        const line = document.createElement('span');
+        line.dataset.tone = pick ? String(pick.quality || 'watch') : 'analysing';
+        line.textContent = pick
+          ? label + ' · ' + (pick.display || pick.market) + ' · ' + contractName(pick) + ' · ' +
+            (Number(pick.probability) * 100).toFixed(1) + '% · ' +
+            (pick.payoutSource === 'live_quote' && Number.isFinite(pick.edge)
+              ? 'verified edge ' + (Number(pick.edge) * 100).toFixed(1) + '%'
+              : 'edge unverified')
+          : label + ' · no qualified market';
+        line.title = pick ? String(pick.reason || '') : 'No market currently meets the signal requirements.';
+        best.append(line);
+      }
+      if (!picks.some(([, pick]) => pick)) {
+        const note = document.createElement('span');
+        note.textContent = String(ranking.reason || data.reason || 'Forecasts are still building.');
+        best.append(note);
+      }
     }
     const forecasts = Array.isArray(data.forecasts) ? data.forecasts : [];
     renderRecentEdge(forecasts);
@@ -1276,11 +1308,12 @@
       ['matches', 'Matches', ['matches']],
       ['differs', 'Differs', ['differs']],
     ];
-    const bestOf = (kinds) => forecasts
-      .filter((f) => kinds.includes(f.kind) && f.status !== 'stale_market' && f.status !== 'insufficient_data')
-      .sort((a, b) => (Number(b.expectedROI ?? -99) - Number(a.expectedROI ?? -99)) || b.probability - a.probability)[0] || null;
+    const bestOf = (kinds) => (Array.isArray(ranking.ranked) ? ranking.ranked : forecasts)
+      .filter((f) => kinds.includes(f.kind) && f.status !== 'stale_market' && f.status !== 'insufficient_data' &&
+        (f.quality === 'strong' || f.quality === 'watch'))
+      [0] || null;
     const calibration = ranking.calibration || null;
-    const key = [statusText, String(ranking.reason || ''), String(ranking.total || 0), String(ranking.actionable || 0),
+    const key = [statusText, String(ranking.reason || ''), String(ranking.total || 0), String(ranking.actionable || 0), String(strong) + '/' + String(weak) + '/' + String(watch),
       String(calibration?.settled ?? ''), String(calibration?.wins ?? '')].join('|');
     if (groups.dataset.key === key) return;
     groups.dataset.key = key;
@@ -1333,6 +1366,9 @@
       markets + ' markets · ' + forecasts.length + ' forecasts · ' + actionable + ' actionable',
       'engine ' + (data.engineVersion || data.policy || 'unknown') +
         (published !== null ? ' · published ' + (published / 1000).toFixed(1) + 's ago' : ' · not published yet'),
+      'tones: ' + Number(ranking.tones?.strong || 0) + ' strong · ' + Number(ranking.tones?.weak || 0) + ' weak · ' +
+        Number(ranking.tones?.watch || 0) + ' watch · ' + Number(ranking.tones?.analysing || 0) + ' analysing · ' +
+        Number(ranking.tones?.stale || 0) + ' stale',
       'WAIT: ' + reason,
     ].join('\n');
   }

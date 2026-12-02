@@ -87,6 +87,7 @@ test('cow cards show actual Core probability, estimated versus quoted edge, and 
   lessonMatches:[{id:'11111111-2222-4333-8444-555555555555',state:'matched'}]};
  const estimated=drawTag(tag);
  assert.ok(estimated.texts.includes('OVER 2'),'the card labels the forecast contract');
+ assert.ok(estimated.texts.includes('VOL 100 · EST.'),'the card names its own market and marks the figure as an estimate');
  assert.ok(estimated.texts.includes('74%'),'the big figure is the calculated probability');
  assert.ok(estimated.texts.includes('WATCH'),'an unverified edge is watch, not strong');
  assert.ok(estimated.texts.includes('EST. EDGE'));

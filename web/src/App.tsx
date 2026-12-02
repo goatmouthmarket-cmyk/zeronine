@@ -6093,6 +6093,7 @@ function leanCoreForecast(forecast: CoreForecastLite) {
     expectedROI: forecast.expectedROI,
     edgeVerified: forecast.edgeVerified,
     actionable: forecast.actionable,
+    quality: forecast.quality,
     status: forecast.status,
     reason: forecast.reason,
     at: forecast.at,
@@ -6110,5 +6111,14 @@ function leanForecastBoard(board: CoreForecastBoardState | null) {
     bestEvenOdd: board.bestEvenOdd ? leanCoreForecast(board.bestEvenOdd) : null,
     bestMatches: board.bestMatches ? leanCoreForecast(board.bestMatches) : null,
     bestDiffers: board.bestDiffers ? leanCoreForecast(board.bestDiffers) : null,
+    bestOverall: board.bestOverall ? leanCoreForecast(board.bestOverall) : null,
+    bestEven: board.bestEven ? leanCoreForecast(board.bestEven) : null,
+    bestOdd: board.bestOdd ? leanCoreForecast(board.bestOdd) : null,
+    bestMatch: board.bestMatch ? leanCoreForecast(board.bestMatch) : null,
+    bestDiffer: board.bestDiffer ? leanCoreForecast(board.bestDiffer) : null,
+    bestOver: board.bestOver ? leanCoreForecast(board.bestOver) : null,
+    bestUnder: board.bestUnder ? leanCoreForecast(board.bestUnder) : null,
+    tones: board.tones,
+    ranked: Array.isArray(board.ranked) ? board.ranked.map(leanCoreForecast) : undefined,
   };
 }

@@ -4,6 +4,7 @@ import {
   type CoreForecast, type CoreForecastBoardSummary,
 } from './predictionEngine.ts';
 import type { MarketRegistry } from './marketState.ts';
+import { classifyCoreForecast, type CoreSignalTone } from './signalQuality.ts';
 
 /**
  * One public Core publication. It is built from the market feed only, so it is
@@ -38,9 +39,13 @@ export interface CoreSignalPayload {
   publishedAt: number;
   candidates: ReturnType<typeof rankCoreCandidates>;
   forecasts: CoreForecastWire[];
+  /**
+   * Alias of `forecasts` for in-process callers. It is non-enumerable so one
+   * publication does not carry the same 40-per-market board twice.
+   */
   coreForecasts: CoreForecastWire[];
-  ranking: CoreForecastBoardSummary;
-  forecastBoard: CoreForecastBoardSummary;
+  ranking: LeanBoard;
+  forecastBoard: LeanBoard;
   status: CoreForecastBoardSummary['status'];
   reason: string;
   holds: boolean;
@@ -76,6 +81,8 @@ export interface CoreForecastWire {
   expectedROI: number | null;
   edgeVerified: boolean;
   actionable: boolean;
+  /** The shared signal classification; every colour in the room reads this. */
+  quality: CoreSignalTone;
   status: CoreForecast['status'];
   reason: string;
 }
@@ -104,8 +111,40 @@ function leanForecast(forecast: CoreForecast): CoreForecastWire {
     expectedROI: round(forecast.expectedROI),
     edgeVerified: forecast.edgeVerified,
     actionable: forecast.actionable,
+    quality: classifyCoreForecast(forecast).tone,
     status: forecast.status,
     reason: forecast.reason.slice(0, 100),
+  };
+}
+
+type LeanBoard = Omit<CoreForecastBoardSummary,
+  'ranked' | 'best' | 'bestOpportunity' | 'bestOverall' | 'bestEven' | 'bestOdd' | 'bestMatch' |
+  'bestDiffer' | 'bestOver' | 'bestUnder' | 'bestOverUnder' | 'bestEvenOdd' | 'bestMatches' | 'bestDiffers'> & {
+  ranked: CoreForecastWire[];
+  best: CoreForecastWire | null;
+  bestOpportunity: CoreForecastWire | null;
+  bestOverall: CoreForecastWire | null;
+  bestEven: CoreForecastWire | null;
+  bestOdd: CoreForecastWire | null;
+  bestMatch: CoreForecastWire | null;
+  bestDiffer: CoreForecastWire | null;
+  bestOver: CoreForecastWire | null;
+  bestUnder: CoreForecastWire | null;
+  bestOverUnder: CoreForecastWire | null;
+  bestEvenOdd: CoreForecastWire | null;
+  bestMatches: CoreForecastWire | null;
+  bestDiffers: CoreForecastWire | null;
+};
+function leanBoard(board: CoreForecastBoardSummary): LeanBoard {
+  const lean = (forecast: CoreForecast | null) => forecast ? leanForecast(forecast) : null;
+  return {
+    ...board,
+    ranked: board.ranked.slice(0, 12).map(leanForecast),
+    best: lean(board.best), bestOpportunity: lean(board.bestOpportunity), bestOverall: lean(board.bestOverall),
+    bestEven: lean(board.bestEven), bestOdd: lean(board.bestOdd), bestMatch: lean(board.bestMatch),
+    bestDiffer: lean(board.bestDiffer), bestOver: lean(board.bestOver), bestUnder: lean(board.bestUnder),
+    bestOverUnder: lean(board.bestOverUnder), bestEvenOdd: lean(board.bestEvenOdd),
+    bestMatches: lean(board.bestMatches), bestDiffers: lean(board.bestDiffers),
   };
 }
 
@@ -116,7 +155,7 @@ export function buildCoreSignal(registry: MarketRegistry, now = Date.now()): Cor
   // nested decision per contract would multiply the websocket payload.
   const full = rankCoreForecasts(markets, [], now);
   const forecasts = full.map(leanForecast);
-  const ranking = rankCoreForecastBoard(full, now);
+  const ranking = leanBoard(rankCoreForecastBoard(full, now));
   const candidates = rankCoreCandidates(markets).filter(isCorePastureCandidate);
   const tickAge = (epoch: number | null): number | null => epoch === null ? null : Math.max(0, now - epoch * 1000);
   const described: CoreSignalMarket[] = snapshots.map(snapshot => ({
@@ -132,7 +171,7 @@ export function buildCoreSignal(registry: MarketRegistry, now = Date.now()): Cor
   const latestTickEpoch = described.reduce<number | null>((latest, market) =>
     market.lastEpoch !== null && (latest === null || market.lastEpoch > latest) ? market.lastEpoch : latest, null);
   const fresh = described.filter(market => market.fresh).length;
-  return {
+  const payload: CoreSignalPayload = {
     engineVersion: CORE_ENGINE_VERSION,
     policy: CORE_FORECAST_POLICY,
     publishedAt: now,
@@ -153,4 +192,7 @@ export function buildCoreSignal(registry: MarketRegistry, now = Date.now()): Cor
     },
     markets: described,
   };
+  // Same array, one copy on the wire.
+  Object.defineProperty(payload, 'coreForecasts', { value: forecasts, enumerable: false });
+  return payload;
 }
