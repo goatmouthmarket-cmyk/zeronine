@@ -48,10 +48,18 @@
     const token = floor + 'px';
     if (document.documentElement.style.getPropertyValue('--crh-level-top') !== token) document.documentElement.style.setProperty('--crh-level-top',token);
     const quick = document.getElementById('marketHudQuick'), hud = document.getElementById('hud');
-    const level = visibleRect(quick) ? quick.closest('#inspector') || quick : hud;
-    const levelRect = visibleRect(level), hostWidth = Math.min(mobile ? 226 : 250,innerWidth - 16), right = levelRect ? levelRect.right : innerWidth - 12;
-    host.style.width = hostWidth + 'px'; host.style.left = Math.max(8,Math.min(right - hostWidth,innerWidth - hostWidth - 8)) + 'px'; host.style.right = 'auto';
-    host.style.top = Math.max(floor,levelRect ? levelRect.bottom + 7 : floor) + 'px';
+    // Prefer the whole HUD group so the scout stacks under the mission line
+    // instead of covering it when the compact level card is not in view.
+    const level = visibleRect(quick) ? quick.closest('#inspector') || quick
+      : document.getElementById('playerHud') || hud;
+    const levelRect = visibleRect(level), hostWidth = Math.min(mobile ? 226 : 250,innerWidth - 16);
+    // One right-hand action column: align with the level icon, stack beneath
+    // it, and stay in the top band instead of chasing a tall panel downward.
+    const bandCeiling = Math.max(floor + 58, Math.min(mobile ? 216 : 268, innerHeight * .42));
+    const anchorBottom = levelRect ? levelRect.bottom + 7 : floor;
+    const right = Math.max(8, innerWidth - (levelRect ? levelRect.right : innerWidth - 12));
+    host.style.width = hostWidth + 'px'; host.style.left = 'auto'; host.style.right = right + 'px';
+    host.style.top = Math.max(floor, Math.min(anchorBottom, bandCeiling)) + 'px';
     host.classList.toggle('is-level-open', hud?.open === true || document.querySelector('#inspector .target-menu')?.open === true);
     if (!opened) return;
     const height = Math.min(innerHeight, window.visualViewport?.height || innerHeight), rect = banner.getBoundingClientRect(), width = Math.min(350, innerWidth - 16), top = Math.max(8, Math.min(rect.bottom + 6, height - 180)), left = Math.max(8, Math.min(rect.left, innerWidth - width - 8));
