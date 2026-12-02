@@ -45,22 +45,24 @@ test('the renderer turns the forecast board into real Even, Odd, Matches and Dif
   vm.runInContext("applyMarkets([{symbol:'R_100',display:'Volatility 100',fresh:true,recentDigits:[1,2,3]},{symbol:'R_10',display:'Volatility 10',fresh:true,recentDigits:[4,5,6]}],[],[],[],[])", ctx);
   const contracts = ctx.contracts as Array<Record<string, unknown>>;
   const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
-  assert.deepEqual(plain(contracts.map(c => c.kind)), ['EVEN', 'ODD', 'MATCHES', 'DIFFERS']);
-  assert.deepEqual(plain(contracts.map(c => c.displayLabel)), ['Even', 'Odd', 'Matches 7', 'Differs 7']);
-  assert.equal(contracts[0].p, .53);
-  assert.equal(contracts[2].barrier, 7);
-  assert.equal(contracts[0].edge, null, 'an unpriced contract exposes no edge');
-  assert.equal(contracts[0].fresh, true);
-  assert.equal(contracts[0].engineVersion, 'core-v1');
-  // Each cow in the herd is bound to one of the four forecast contracts.
+  // Without an actionable candidate the best Over/Under forecast is shown too.
+  assert.deepEqual(plain(contracts.map(c => c.kind)), ['OVER', 'EVEN', 'ODD', 'MATCHES', 'DIFFERS']);
+  assert.deepEqual(plain(contracts.map(c => c.displayLabel)), ['Over 2', 'Even', 'Odd', 'Matches 7', 'Differs 7']);
+  assert.equal(contracts[1].p, .53);
+  assert.equal(contracts[3].barrier, 7);
+  assert.equal(contracts[1].edge, null, 'an unpriced contract exposes no edge');
+  assert.equal(contracts[1].fresh, true);
+  assert.equal(contracts[1].engineVersion, 'core-v1');
+  // Each cow in the herd is bound to a shown contract.
   const assigned = (ctx.cows as Array<{ contract: Record<string, unknown> | null }>).map(cow => cow.contract?.kind);
-  assert.deepEqual(plain(assigned), ['EVEN', 'ODD', 'MATCHES', 'DIFFERS', 'EVEN']);
+  assert.deepEqual(plain(assigned), ['OVER', 'EVEN', 'ODD', 'MATCHES', 'DIFFERS']);
 });
 
 test('a forecast cow submits its own contract family and digit, not an Over/Under label', () => {
   assert.match(source, /direction:String\(contract\.kind\|\|''\)\.toLowerCase\(\)/,
     'the renderer forwards the actual contract family to the trading route');
-  assert.match(source, /for\(const family of \['even','odd','matches','differs'\]\)/);
+  assert.match(source, /const parity=strongest\(f=>f\.kind==='even'\|\|f\.kind==='odd'\)/, 'parity is shown as an either/or pair');
+  assert.match(source, /for\(const kind of \['even','odd'\]\)/);
   assert.match(source, /forecastBoard:\(\)=>/,
     'the Brain bridge exposes the forecast board to the panel');
   assert.match(source, /edge>0/, 'Auto still requires a positive edge, so an unpriced forecast never trades automatically');

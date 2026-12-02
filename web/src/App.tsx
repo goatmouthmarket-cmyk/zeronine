@@ -1300,7 +1300,7 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
   }), [s.markets, s.coreCandidates, s.marketScout, s.digitTradeEvidence, s.paperTrades]);
 
   const roomState = useMemo(() => ({
-    engineVersion: 'core-v1',
+    engineVersion: s.signal?.signal.engineVersion ?? 'core-v1',
     coreAutoEnabled: s.coreAutoEnabled,
     balance: s.session?.balance ?? 0,
     currency: s.session?.currency ?? 'USD',
@@ -1332,6 +1332,13 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
     forecastBoard: leanForecastBoard(s.coreForecastBoard),
     forecastStatus: s.coreForecastBoard?.status ?? 'analysing',
     forecastReason: s.coreForecastBoard?.reason ?? 'Waiting for the Core forecast board.',
+    // Public publication evidence, so the room can explain a WAIT instead of
+    // just showing one.
+    forecastEngine: s.signal?.signal.engineVersion ?? null,
+    forecastPolicy: s.signal?.signal.policy ?? null,
+    forecastPublishedAt: s.signal?.signal.publishedAt ?? null,
+    forecastFeed: s.signal?.signal.feed ?? null,
+    forecastStatusFromSignal: s.signal?.signal.status ?? null,
     trades: digitTrades.slice(0, 30).map((trade) => ({
       id: trade.id,
       ts: trade.ts,
@@ -1345,7 +1352,7 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
       entrySpot: trade.entry_spot,
       exitDigit: trade.exit_digit,
     })),
-  }), [s.coreAutoEnabled, s.coreForecastBoard, s.coreForecasts, base.playerAuthStatus, digitTrades, manualBusy, manualMsg, market?.symbol, openAccountTrade, performance.profit, s.feed?.connected, s.digitRemainingLoss, s.owner, s.paperSimulation?.phase, s.paperSimulation?.totalTrades, s.paperSimulation?.wins, s.paperSimulation?.losses, s.paperSimulation?.netPnl, s.paperSimulation?.openContract, s.paperSimulation?.lastSettled, s.paperSimulation?.recentTrades, s.playerConnectionOpen, s.playerRecovery?.debt, s.session, s.testRuns, s.testlab, usePlayerTrading]);
+  }), [s.coreAutoEnabled, s.coreForecastBoard, s.coreForecasts, s.signal, base.playerAuthStatus, digitTrades, manualBusy, manualMsg, market?.symbol, openAccountTrade, performance.profit, s.feed?.connected, s.digitRemainingLoss, s.owner, s.paperSimulation?.phase, s.paperSimulation?.totalTrades, s.paperSimulation?.wins, s.paperSimulation?.losses, s.paperSimulation?.netPnl, s.paperSimulation?.openContract, s.paperSimulation?.lastSettled, s.paperSimulation?.recentTrades, s.playerConnectionOpen, s.playerRecovery?.debt, s.session, s.testRuns, s.testlab, usePlayerTrading]);
 
   const postRoomLayout = useCallback(() => {
     const header = document.querySelector('.app[data-page="home"] .view-home .header') as HTMLElement | null;

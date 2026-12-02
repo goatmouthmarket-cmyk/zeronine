@@ -12,6 +12,8 @@ import type { MultiplayerStore } from '../execution/multiplayerStore.ts';
 
 const TICK_INTERVAL_MS = 150;
 const MAX_BUFFER = 64 * 1024;
+/** The public Core board is one large frame; keep it from closing a client. */
+const SIGNAL_BUFFER = 1024 * 1024;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const PUBLIC_EVENTS = new Set(['tick', 'feed', 'signal', 'intelligence', 'paper_simulation', 'market_scout']);
 
@@ -24,7 +26,14 @@ export async function registerWs(app: FastifyInstance, hub: Hub, registry: Marke
   let lastPaperSimulation: unknown = null;
   let lastMarketScout: unknown = null;
   hub.on((evt) => {
-    if (evt.type === 'signal') lastSignal = evt;
+    if (evt.type === 'signal') {
+      // Two producers publish signals: the Core board (with forecasts) and the
+      // legacy watch scanner (candidates only). A newly connected browser must
+      // be replayed the board, so only a forecast-bearing signal may replace it.
+      const forecasts = (evt.signal as { forecasts?: unknown } | undefined)?.forecasts;
+      const hasBoard = Array.isArray(forecasts) && forecasts.length > 0;
+      if (hasBoard || lastSignal === null) lastSignal = evt;
+    }
     if (evt.type === 'hold') lastHold = evt;
     if (evt.type === 'intelligence') lastIntelligence = evt;
     if (evt.type === 'paper_simulation') lastPaperSimulation = evt;
@@ -49,9 +58,9 @@ export async function registerWs(app: FastifyInstance, hub: Hub, registry: Marke
       heartbeatTimer = null;
       pendingTicks.clear();
     };
-    const safeSend = (evt: unknown, mustDeliver = false): boolean => {
+    const safeSend = (evt: unknown, mustDeliver = false, limit?: number): boolean => {
       if (closed || socket.readyState !== socket.OPEN) return false;
-      if (socket.bufferedAmount >= (mustDeliver ? MAX_BUFFER * 4 : MAX_BUFFER)) {
+      if (socket.bufferedAmount >= (limit ?? (mustDeliver ? MAX_BUFFER * 4 : MAX_BUFFER))) {
         cleanup();
         try { socket.close(1013, 'slow client'); } catch { /* already closing */ }
         return false;
@@ -71,7 +80,9 @@ export async function registerWs(app: FastifyInstance, hub: Hub, registry: Marke
       ts: Date.now(),
       markets: registry.allSnapshots(),
     }, true);
-    if (lastSignal) safeSend(lastSignal, true);
+    // The Core signal carries the whole forecast board, so it gets its own
+    // outbound allowance instead of the small tick buffer.
+    if (lastSignal) safeSend(lastSignal, true, SIGNAL_BUFFER);
     if (owner && lastHold) safeSend(lastHold, true);
     if (lastIntelligence) safeSend(lastIntelligence, true);
     if (lastPaperSimulation) safeSend(lastPaperSimulation, true);
@@ -116,7 +127,7 @@ export async function registerWs(app: FastifyInstance, hub: Hub, registry: Marke
       // Account lifecycle events must never be dropped: losing a settlement
       // leaves an otherwise completed trade displayed as Open until reload.
       // Tick traffic is already bounded above and can wait behind this send.
-      safeSend(evt, true);
+      safeSend(evt, true, evt.type === 'signal' ? SIGNAL_BUFFER : undefined);
     });
 
     socket.on('close', cleanup);

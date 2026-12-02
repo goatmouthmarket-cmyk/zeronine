@@ -532,7 +532,9 @@ export function rankCoreForecasts(
       // The verdict compares the forecast with the fair odds of the contract, so
       // every one of the 40 gets a visible signal even before a payout is quoted.
       const probabilityEdge = probability - definition.baseProbability;
-      const verdict: CoreForecast['verdict'] = probabilityEdge >= .01 ? 'green' : probabilityEdge <= -.01 ? 'red' : 'flat';
+      // Half a percentage point above fair odds is a real directional read on
+      // a one-second digit, and an exact tie stays flat rather than forced.
+      const verdict: CoreForecast['verdict'] = probabilityEdge >= .005 ? 'green' : probabilityEdge <= -.005 ? 'red' : 'flat';
       const historicalFrequency = kind === 'even'
         ? profile.counts.reduce((sum, count, digit) => digit % 2 === 0 ? sum + count : sum, 0) / profile.samples
         : kind === 'odd'

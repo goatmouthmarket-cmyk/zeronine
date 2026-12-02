@@ -1,6 +1,6 @@
 import { inlinePastureRenderer } from './api/pastureFrame.ts';
 import { paperSignalFromHubEvent } from './simulation/paperSignal.ts';
-import { rankCoreCandidates, isCorePastureCandidate } from './core/predictionEngine.ts';
+import { buildCoreSignal } from './core/coreSignal.ts';
 import Fastify from 'fastify';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -479,21 +479,24 @@ async function main(): Promise<void> {
 
   await feed.connect();
 
-  // Watch mode is public-market work only: it publishes scanner candidates for
-  // the dashboard and feeds the virtual paper simulator, and never asks for a
-  // private Deriv proposal unless an operator starts a bot run. Keeping it on
-  // in multiplayer is what lets the shared Ghost Scout receive signals; the
-  // account-isolation stop above still forbids any account order.
-  if (multiplayerStore) {
-    const publishCore = () => {
-      const candidates = rankCoreCandidates(registry.coreMarkets()).filter(isCorePastureCandidate);
-      hub.emit({type:'signal',ts:Date.now(),phase:'core',signal:{candidates:candidates.slice(0,8),holds:!candidates.length||candidates[0].edge<=0,reason:'Core'}});
-    };
-    publishCore();
-    coreSignalTimer=setInterval(publishCore,1000);coreSignalTimer.unref();
+  // The public Core signal is published every second from the market feed
+  // alone. Multiplayer, the private account and the automation runner are not
+  // prerequisites: without them the dashboard still receives every forecast.
+  const publishCore = (): void => {
+    try {
+      hub.emit({ type: 'signal', ts: Date.now(), phase: 'core', signal: buildCoreSignal(registry) });
+    } catch (error) {
+      console.warn('[core] forecast publication failed:', error instanceof Error ? error.message : String(error));
+    }
+  };
+  publishCore();
+  coreSignalTimer = setInterval(publishCore, 1000);
+  coreSignalTimer.unref();
 
-  } else automation.watch();
-
+  // Watch mode is public-market work only: it feeds the virtual paper
+  // simulator and never asks for a private Deriv proposal unless an operator
+  // starts a bot run.
+  if (!multiplayerStore) automation.watch();
   const reconnectPrivate = async (): Promise<void> => {
     const session = getSession();
     if (!session || client.isConnected) return;

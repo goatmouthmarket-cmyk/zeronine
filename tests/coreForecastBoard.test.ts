@@ -185,7 +185,7 @@ test('every contract carries a green/red/flat verdict against its fair odds', ()
   for (const forecast of forecasts) {
     assert.ok(['green', 'red', 'flat'].includes(forecast.verdict));
     assert.ok(Math.abs(forecast.probabilityEdge - (forecast.probability - forecast.baseProbability)) < 1e-12);
-    assert.equal(forecast.verdict, forecast.probabilityEdge >= .01 ? 'green' : forecast.probabilityEdge <= -.01 ? 'red' : 'flat');
+    assert.equal(forecast.verdict, forecast.probabilityEdge >= .005 ? 'green' : forecast.probabilityEdge <= -.005 ? 'red' : 'flat');
   }
   const board = rankCoreForecastBoard(forecasts, NOW);
   assert.equal(board.green + board.red + board.flat, forecasts.length);

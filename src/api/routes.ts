@@ -11,6 +11,7 @@ import type { DerivPrivateClient } from '../deriv/privateClient.ts';
 import { listDerivAccounts } from '../deriv/privateClient.ts';
 import type { Hub } from './hub.ts';
 import type { MarketRegistry } from '../core/marketState.ts';
+import { buildCoreSignal } from '../core/coreSignal.ts';
 import type { Automation } from '../strategy/automation.ts';
 import type { PaperSimulator } from '../simulation/paperSimulator.ts';
 import type { TelemetryService } from '../telemetry/service.ts';
@@ -654,13 +655,36 @@ export function registerApi(app: FastifyInstance, deps: ApiDeps): void {
     };
   };
 
-  app.get('/health', async () => ({
-    ok: true,
-    uptime: process.uptime(),
-    feed: feed.status(),
-    markets: registry.allSnapshots().length,
-    bot: automation.state(),
-  }));
+  app.get('/health', async () => {
+    // Public, cache-free evidence of what is actually running: the deployed
+    // commit (Render sets RENDER_GIT_COMMIT) and the live Core forecast board.
+    const core = buildCoreSignal(registry);
+    return {
+      ok: true,
+      uptime: process.uptime(),
+      feed: feed.status(),
+      markets: registry.allSnapshots().length,
+      bot: automation.state(),
+      release: {
+        commit: process.env.RENDER_GIT_COMMIT ?? null,
+        branch: process.env.RENDER_GIT_BRANCH ?? null,
+        service: process.env.RENDER_SERVICE_NAME ?? null,
+      },
+      core: {
+        engineVersion: core.engineVersion,
+        policy: core.policy,
+        publishedAt: core.publishedAt,
+        status: core.status,
+        reason: core.reason,
+        forecasts: core.forecasts.length,
+        actionable: core.ranking.actionable,
+        green: core.ranking.green,
+        red: core.ranking.red,
+        candidates: core.candidates.length,
+        feed: core.feed,
+      },
+    };
+  });
 
   app.get('/api/game/progress', async (req, reply) => {
     try {

@@ -1267,6 +1267,7 @@
     }
     const forecasts = Array.isArray(data.forecasts) ? data.forecasts : [];
     renderRecentEdge(forecasts);
+    renderPipelineDiag(data);
     const groups = $('brainForecastGroups');
     if (!groups) return;
     const families = [
@@ -1310,6 +1311,32 @@
     }
   }
 
+  /* Visible pipeline evidence: feed, tick age, snapshots, forecasts,
+     actionable count, engine version, last publication and the exact reason a
+     contract is not tradeable. */
+  function renderPipelineDiag(data) {
+    const node = $('brainPipelineDiag');
+    if (!node) return;
+    const ranking = data.ranking || {};
+    const forecasts = Array.isArray(data.forecasts) ? data.forecasts : [];
+    const feed = data.feed || null;
+    const tickAge = feed && Number.isFinite(Number(feed.tickAgeMs)) ? Number(feed.tickAgeMs) : null;
+    const published = Number.isFinite(Number(data.publishedAt)) ? Math.max(0, Date.now() - Number(data.publishedAt)) : null;
+    const markets = feed && Number.isFinite(Number(feed.markets)) ? Number(feed.markets) : (Number.isFinite(Number(data.markets)) ? Number(data.markets) : 0);
+    const actionable = Number.isFinite(Number(ranking.actionable)) ? Number(ranking.actionable) : 0;
+    const reason = forecasts.length
+      ? String(data.reason || ranking.reason || 'forecasts published; no priced edge yet')
+      : 'no sequenced market tick has arrived yet, so there is nothing to forecast';
+    node.textContent = [
+      'feed ' + (feed ? (feed.connected ? 'live' : 'no fresh tick') : 'waiting for the first publication') +
+        (tickAge !== null ? ' · latest tick ' + (tickAge / 1000).toFixed(1) + 's ago' : ''),
+      markets + ' markets · ' + forecasts.length + ' forecasts · ' + actionable + ' actionable',
+      'engine ' + (data.engineVersion || data.policy || 'unknown') +
+        (published !== null ? ' · published ' + (published / 1000).toFixed(1) + 's ago' : ' · not published yet'),
+      'WAIT: ' + reason,
+    ].join('\n');
+  }
+
   function mountForecastBoard() {
     const mind = $('brainPaneMind');
     if (!mind || $('brainForecastBoard')) return;
@@ -1330,6 +1357,10 @@
     reason.id = 'brainForecastReason';
     reason.className = 'brain-forecast-reason';
     reason.textContent = 'Waiting for the Core forecast board.';
+    const diag = document.createElement('pre');
+    diag.id = 'brainPipelineDiag';
+    diag.className = 'brain-pipeline-diag';
+    diag.textContent = 'Waiting for the first Core publication.';
     const best = document.createElement('div');
     best.id = 'brainForecastBest';
     best.className = 'brain-forecast-best';
@@ -1341,7 +1372,7 @@
     recent.id = 'brainRecentEdge';
     recent.className = 'brain-recent-edge';
     recent.hidden = true;
-    section.append(head, reason, best, recent, groups);
+    section.append(head, reason, diag, best, recent, groups);
     mind.insertBefore(section, mind.firstChild);
     renderForecastBoard();
   }

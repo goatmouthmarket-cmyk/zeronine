@@ -156,7 +156,7 @@ export interface FeedStatus {
 }
 
 export interface SignalCandidate {
-  engineVersion?: 'core-v1';
+  engineVersion?: string;
   payoutSource?: 'estimate' | 'live_quote';
   setup?: Readonly<{
     state: 'waiting_prices' | 'wait' | 'check_quote' | 'quoted_edge';
@@ -182,10 +182,28 @@ export interface SignalCandidate {
   learnedWin: number | null;
 }
 
+export interface CoreSignalFeed {
+  connected: boolean;
+  markets: number;
+  fresh: number;
+  latestTickEpoch: number | null;
+  tickAgeMs: number | null;
+}
+
 export interface SignalPick {
   candidates: SignalCandidate[];
   holds: boolean;
   reason: string;
+  /** Public Core publication: the complete forecast board arrives over the
+   * websocket, so no account-scoped route is required to display it. */
+  engineVersion?: string;
+  policy?: string;
+  publishedAt?: number;
+  status?: string;
+  forecasts?: CoreForecastLite[];
+  coreForecasts?: CoreForecastLite[];
+  forecastBoard?: CoreForecastBoardState | null;
+  feed?: CoreSignalFeed | null;
 }
 
 export interface Decision {
@@ -1232,11 +1250,29 @@ function applyEvent(evt: Record<string, unknown>, notify = true): void {
       break;
     case 'signal': {
       const raw = evt.signal as Partial<SignalPick> | null | undefined;
+      // The watch scanner publishes candidates-only signals on the same channel,
+      // so the previous Core publication is carried forward instead of dropped.
+      const prior = state.signal?.signal;
       const signal: SignalPick = {
         candidates: Array.isArray(raw?.candidates) ? (raw.candidates as SignalCandidate[]) : [],
         holds: Boolean(raw?.holds),
         reason: String(raw?.reason ?? ''),
+        engineVersion: raw?.engineVersion ? String(raw.engineVersion) : prior?.engineVersion,
+        policy: raw?.policy ? String(raw.policy) : prior?.policy,
+        publishedAt: Number.isFinite(Number(raw?.publishedAt)) ? Number(raw?.publishedAt) : prior?.publishedAt,
+        status: raw?.status ? String(raw.status) : prior?.status,
+        forecasts: Array.isArray(raw?.forecasts) ? (raw.forecasts as CoreForecastLite[]) : undefined,
+        coreForecasts: Array.isArray(raw?.coreForecasts) ? (raw.coreForecasts as CoreForecastLite[]) : undefined,
+        forecastBoard: raw?.forecastBoard ?? prior?.forecastBoard ?? null,
+        feed: raw?.feed ?? prior?.feed ?? null,
       };
+      // The websocket board is the primary forecast source; the account-scoped
+      // poll only refines it while multiplayer is available.
+      const published = signal.forecasts ?? signal.coreForecasts;
+      if (Array.isArray(published)) {
+        patch.coreForecasts = published;
+        patch.coreForecastBoard = signal.forecastBoard ?? null;
+      }
       patch.signal = {
         signal,
         phase: String(evt.phase ?? ''),
@@ -1794,7 +1830,11 @@ async function refreshCoreForecasts(account:string|undefined):Promise<void>{
     const current=state.owner?state.session?.loginid:state.playerSession?.loginid;
     if(current!==account||board.accountId!==(current??null))return;
     set({coreForecasts:Array.isArray(board.forecasts)?board.forecasts:[],coreForecastBoard:board.ranking?{policy:String((board.ranking as {policy?:string}).policy??'digit-forecast-v2'),...board.ranking,calibration:board.calibration??board.ranking.calibration}:null});
-  }catch{set({coreForecasts:[],coreForecastBoard:null});}
+  }catch{
+    // No account-scoped forecast route (multiplayer unavailable). Keep the
+    // public websocket board instead of blanking a working forecast display.
+    if(!state.coreForecasts.length)set({coreForecasts:[],coreForecastBoard:null});
+  }
 }
 async function refreshCorePredictions():Promise<void>{
   if(corePollingBusy||document.hidden)return;
