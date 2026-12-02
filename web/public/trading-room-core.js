@@ -780,7 +780,7 @@ function renderHudLiveStats(force=false){
  const actionable=Array.isArray(state.candidates)?state.candidates.length:0;
  const settled=trades.filter(trade=>trade&&(trade.status==='won'||trade.status==='lost')).length;
  const wins=trades.filter(trade=>trade&&trade.status==='won').length;
- const age=Number.isFinite(Number(feed&&feed.tickAgeMs))?Number(feed.tickAgeMs):null;
+ const age=feed&&Number.isFinite(Number(feed.tickAgeMs))?Number(feed.tickAgeMs):null;
  const write=(id,value)=>{const node=$(id);if(node&&node.textContent!==value)node.textContent=value};
  write('hudForecasts',forecasts>0?String(forecasts):'--');
  write('hudActionable',String(actionable));

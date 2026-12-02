@@ -110,3 +110,28 @@ test('every helper the animation loop calls is defined in the renderer', () => {
   const missing = [...called].filter(name => !keywords.has(name) && !defined(name));
   assert.deepEqual(missing, [], 'the loop cannot call an undefined renderer helper');
 });
+
+test('the level card live stats survive a room that has no feed yet', () => {
+  const start = source.indexOf('let hudLiveAt');
+  const end = source.indexOf('function pastureLessonAtClientPoint', start);
+  assert.ok(start > 0 && end > start, 'the live stats helper is present');
+  const nodes = new Map<string, {textContent: string}>();
+  const ctx = vm.createContext({
+    $: (id: string) => { if (!nodes.has(id)) nodes.set(id, {textContent: ''}); return nodes.get(id); },
+    performance: {now: () => 5000},
+    lastRoomState: {coreForecasts: [], candidates: [], feed: null, trades: []},
+  });
+  vm.runInContext(source.slice(start, end) + '\nrenderHudLiveStats(true)', ctx);
+  assert.equal(nodes.get('hudFeed')?.textContent, '--', 'no feed reads as unknown, not a thrown frame');
+  assert.equal(nodes.get('hudForecasts')?.textContent, '--');
+  assert.equal(nodes.get('hudTrades')?.textContent, '--');
+  (ctx as {lastRoomState: unknown}).lastRoomState = {
+    coreForecasts: [{}, {}], candidates: [{}],
+    feed: {tickAgeMs: 800}, trades: [{status: 'won'}, {status: 'lost'}],
+  };
+  vm.runInContext('renderHudLiveStats(true)', ctx);
+  assert.equal(nodes.get('hudFeed')?.textContent, 'live · 0.8s');
+  assert.equal(nodes.get('hudForecasts')?.textContent, '2');
+  assert.equal(nodes.get('hudActionable')?.textContent, '1');
+  assert.equal(nodes.get('hudTrades')?.textContent, '2 · 50% won');
+});
