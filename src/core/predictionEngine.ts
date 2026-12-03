@@ -607,7 +607,7 @@ export function rankCoreForecasts(
       const reason = status === 'stale_market' ? 'The latest tick is stale, so this is a historical forecast only.'
         : status === 'insufficient_data' ? 'Only ' + profile.samples + ' digits so far; ' + CORE_MIN_FORECAST_SAMPLES + ' are needed for a usable estimate.'
         : status === 'opportunity_available' ? 'Live quote, positive expected value, and the edge clears its own uncertainty for ' + family + '.'
-        : status === 'checking_quote' ? 'No payout quote is available for this contract, so no edge is claimed.'
+        : status === 'checking_quote' ? 'Waiting for a live quote before any edge is claimed.'
         : status === 'no_positive_edge' ? 'The quoted payout leaves no positive edge after the uncertainty allowance.'
         : 'The estimate leans with this contract, but the edge is still inside its uncertainty.';
       out.push(freeze({

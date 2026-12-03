@@ -18,7 +18,7 @@ const forecast = (kind: string, barrier: number | null, probability: number, pat
   label: kind + ' ' + String(barrier), probability, baseProbability: .1, confidence: .6,
   samples: 240, recentSamples: 30, edge: null, expectedROI: null, payoutRatio: null,
   payoutSource: 'none', edgeVerified: false, actionable: false,
-  status: 'checking_quote', reason: 'No payout quote is available for this contract, so no edge is claimed.',
+  status: 'checking_quote', reason: 'Waiting for a live quote before any edge is claimed.',
   cutoff: { sequence: 51, segment: 'a', epoch: 1, quote: 100, digit: 1 }, ...patch,
 });
 

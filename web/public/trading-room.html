@@ -38,7 +38,7 @@
 
 /* The default HUD follows the market panel; saved custom positions still win. */
 #playerHud{left:auto;right:12px;top:var(--player-hud-top,155px)}
-@media(max-width:999.98px){#playerHud{left:auto;right:8px;top:var(--player-hud-top,155px)}body:not(.hud-arranging):has(#inspector .target-menu[open]) #playerHud{visibility:hidden;pointer-events:none}}
+@media(max-width:999.98px){#playerHud{left:auto;right:8px;top:var(--player-hud-top,155px)}body:not(.hud-arranging):has(#inspector .target-menu[open]) #playerHud{visibility:visible;pointer-events:none}}
 
 .stake-control{padding:8px;margin:5px 0 9px;border-radius:10px;background:#fff4e2;color:#4f3424}.stake-control label{display:block;margin-bottom:5px;font:800 10px system-ui}.stake-control label span{color:#8a6246;font-size:9px}.stake-input-row{display:grid;grid-template-columns:38px minmax(0,1fr) 38px;gap:5px}.stake-input-row input{width:100%;min-width:0;min-height:38px;padding:5px 8px;border:2px solid #bd926d;border-radius:8px;background:#fffaf0;color:#3d2b1e;font:800 15px system-ui;text-align:center}.stake-input-row button{min-height:38px;margin:0!important;padding:0!important;border:0;border-radius:8px;background:#8b5a37!important;color:#fff;font:900 20px system-ui;cursor:pointer}.stake-control small{display:block;margin-top:5px;color:#775b42;font:600 9px system-ui;line-height:1.3}.stake-input-row :focus-visible{outline:3px solid #2d9362;outline-offset:2px}@media(max-width:999.98px){.stake-input-row{grid-template-columns:44px minmax(0,1fr) 44px}.stake-input-row button,.stake-input-row input{min-height:44px}}
 </style><style>
@@ -378,21 +378,14 @@ button:not(:disabled),a[href],summary,select{cursor:pointer}button:disabled{curs
  .account-balance-hud>#rangerAutoMobilePnl strong{color:#17683b;font-size:clamp(10px,3vw,12px);white-space:nowrap}
  .account-balance-hud>#rangerAutoMobilePnl strong[data-negative="true"]{color:#a32e39}
 }</style><link rel="stylesheet" href="/core-research-hud.css?v=20261203-hudrow1"><style id="core-research-hud-integration">html[data-core-research-hud="true"] #missionHud,html[data-core-research-hud="true"] #marketHudQuick>small,html[data-core-research-hud="true"] #brainHudGoals{display:none!important}</style><style id="pasture-setup-status-css">#pastureSetupStatus{position:fixed;z-index:26;top:12px;left:50%;transform:translateX(-50%);max-width:calc(100vw - 280px);padding:5px 9px;border-radius:6px;background:#f3f0decf;color:#365540;font:750 11px/1.3 Inter,system-ui,sans-serif;text-align:center;pointer-events:auto}#pastureSetupStatus[data-state="check_quote"]{background:#f4e5b9e8;color:#66512a}#pastureSetupStatus[data-state="quoted_edge"]{background:#cde7d5ed;color:#235c3c}#rankings .edge-indicator.waiting{color:#dbe5d1;background:#50634c66}#rangerRingRed{accent-color:#5b91ad}@media(max-width:999px){#pastureSetupStatus{top:65px;max-width:calc(100vw - 24px);font-size:9px;padding:3px 6px}}@media(max-height:500px){#pastureSetupStatus{top:57px;font-size:9px}}</style><style id="hud-action-anchors">
-/* LV1 and the Research Scout share one right-hand action column: a fixed
-   top band, never a coordinate derived from the tall Markets panel. */
-#playerHud{left:auto!important;right:max(8px,env(safe-area-inset-right))!important;top:clamp(64px,var(--player-hud-top,96px),140px)!important;width:min(240px,calc(100vw - 16px))!important}
-#playerHud{align-items:flex-end}
-#playerHud #hud{align-self:flex-end}
+/* LV1 and the Research Scout ride with the Markets icon: the pasture script
+   places the row just after that icon and clamps it inside the page. */
+#playerHud{left:auto!important;right:max(8px,env(safe-area-inset-right))!important;top:clamp(64px,var(--player-hud-top,96px),140px)!important}
 #playerHud #hud .level-details{left:auto!important;right:0!important}
-#coreResearchHud{left:auto!important;right:max(8px,env(safe-area-inset-right))!important}
-@media(max-width:999.98px){#playerHud{top:clamp(62px,var(--player-hud-top,76px),112px)!important;width:min(300px,calc(100vw - 16px))!important;align-items:stretch}
- #playerHud #hud{grid-column:2;grid-row:1;justify-self:end}
- #playerHud #missionHud{grid-column:1;grid-row:1}}
-@media(max-width:700px){#playerHud{top:clamp(58px,var(--player-hud-top,70px),104px)!important;width:min(268px,calc(100vw - 16px))!important}}
 </style><style id="hud-inline-row-css">
 /* The LV chip and Research Scout are HUD buttons: one horizontal row that sits
    inline with the Markets icon but stays outside the Markets panel. */
-#playerHud{position:fixed!important;display:flex!important;flex-direction:row;align-items:center;gap:6px;left:auto!important;right:max(8px,env(safe-area-inset-right))!important;top:clamp(64px,var(--player-hud-top,96px),140px)!important;bottom:auto!important;width:auto!important;min-width:0!important;max-width:none!important;height:auto!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:none!important;box-shadow:none!important;transform:none!important;pointer-events:none!important;z-index:44!important}
+#playerHud{position:fixed!important;display:flex!important;flex-direction:row;align-items:center;gap:6px;left:auto!important;right:max(8px,env(safe-area-inset-right))!important;top:clamp(64px,var(--player-hud-top,96px),140px)!important;bottom:auto!important;width:auto!important;min-width:0!important;max-width:none!important;height:auto!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:none!important;box-shadow:none!important;transform:none!important;pointer-events:none!important;z-index:44!important;transition:left .18s ease,top .18s ease}
 #playerHud:has(#coreResearchHud.is-open){z-index:120!important}
 #playerHud>.hud-drag-handle{display:none!important}
 #playerHud>#hud{position:relative!important;inset:auto!important;display:block!important;flex:0 0 auto;width:58px!important;height:58px!important;min-width:0!important;margin:0!important;padding:0!important;border:0!important;background:none!important;box-shadow:none!important;pointer-events:auto!important}
@@ -407,8 +400,9 @@ button:not(:disabled),a[href],summary,select{cursor:pointer}button:disabled{curs
 @media(max-width:700px){
  /* The real level chip sits beside the markets bar, so the bar shows its own
     title instead of the removed level mirror. */
- #inspector:not(:has(.target-menu[open])) .target-menu summary .menu-title{display:block!important;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:10px}
- #inspector:not(:has(.target-menu[open])) .target-menu summary .menu-title small{display:none!important}
+ /* The level chip and scout fill the header after the icon, so the collapsed
+    bar shows the icon alone instead of a covered title. */
+ #inspector:not(:has(.target-menu[open])) .target-menu summary .menu-title{display:none!important}
  #playerHud{gap:4px!important}
  #playerHud>#hud,#playerHud>#coreResearchHud{width:50px!important;height:50px!important}
  #playerHud>#hud>summary.level-summary{width:50px!important;height:50px!important}
@@ -1443,13 +1437,20 @@ function brainTimeQuery() {
   function anchorRow() {
     const iconRect = icon.getBoundingClientRect();
     if (!iconRect.width || !iconRect.height) return;
-    const rowHeight = hud.getBoundingClientRect().height || 58;
+    const row = hud.getBoundingClientRect();
+    const rowWidth = Math.min(row.width || 130, Math.max(96, innerWidth - 16));
+    const rowHeight = row.height || 58;
     const gap = innerWidth <= 700 ? 6 : 10;
-    // One horizontal line with the market icon, just outside its panel.
-    pin('top', Math.max(6, Math.round(iconRect.top + iconRect.height / 2 - rowHeight / 2)) + 'px');
-    pin('right', Math.max(8, Math.round(innerWidth - iconRect.left + gap)) + 'px');
+    const margin = 8;
+    // The level chip and scout start after the markets icon and travel with it
+    // as the panel opens, but the row is clamped so it always stays inside the
+    // pasture instead of running off an edge on small screens.
+    const left = Math.max(margin, Math.min(iconRect.right + gap, innerWidth - rowWidth - margin));
+    const top = Math.max(margin, Math.min(iconRect.top + iconRect.height / 2 - rowHeight / 2, innerHeight - rowHeight - margin));
+    pin('left', Math.round(left) + 'px');
+    pin('right', 'auto');
+    pin('top', Math.round(top) + 'px');
     pin('bottom', 'auto');
-    pin('left', 'auto');
   }
   // The Markets panel collapses, expands and reflows, so follow its icon.
   let frame = 0;
@@ -1491,12 +1492,12 @@ function brainTimeQuery() {
  #playerHud #hud .level-details{width:min(224px,calc(100vw - 18px))}
 }
 </style><style id="cow-intel-panel">
-#cowIntelPanel{position:fixed;z-index:26;left:16px;bottom:74px;width:min(292px,calc(100vw - 32px));max-height:min(60vh,430px);display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:6px;padding:10px 11px;border:1px solid #3a4249;border-radius:10px;background:#171a1d;color:#e8edf1;box-shadow:0 10px 26px #0007;font:600 11px/1.3 Inter,system-ui,sans-serif}
+#cowIntelPanel{position:fixed;z-index:95;left:16px;bottom:74px;width:min(292px,calc(100vw - 32px));max-height:min(60vh,430px);display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:6px;padding:10px 11px;border:1px solid #3a4249;border-radius:10px;background:#171a1d;color:#e8edf1;box-shadow:0 10px 26px #0007;font:600 11px/1.3 Inter,system-ui,sans-serif}
 #cowIntelPanel[hidden]{display:none}
 #cowIntelPanel header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 #cowIntelPanel header strong{font-size:13px;font-weight:900;letter-spacing:.02em}
 #cowIntelPanel header small{display:block;margin-top:1px;font-size:9px;color:#93a0aa;font-weight:700}
-#cowIntelClose{width:26px;height:26px;min-width:26px;padding:0;border:1px solid #3a4249;border-radius:6px;background:#22272b;color:#cfd8df;font:800 15px/1 system-ui;cursor:pointer}
+#cowIntelClose{width:32px;height:32px;min-width:32px;padding:0;margin:-3px -3px 0 0;border:1px solid #3a4249;border-radius:6px;background:#22272b;color:#cfd8df;font:800 15px/1 system-ui;cursor:pointer}
 #cowIntelClose:focus-visible{outline:2px solid #46d98a;outline-offset:2px}
 .cow-intel-body{display:grid;gap:3px;overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#3a4249 transparent}
 .cow-intel-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:2px 0;border-bottom:1px solid #262c31}

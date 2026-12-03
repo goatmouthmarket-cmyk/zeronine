@@ -55,7 +55,7 @@ export function classifyCoreForecast(forecast: CoreQualityInput | null | undefin
   if (!priced) {
     return {
       tone: 'watch', label: 'WATCH', verified: false,
-      reason: 'No payout quote for this contract, so no edge is claimed.',
+      reason: 'Waiting for a live quote before any edge is claimed.',
     };
   }
   if (forecast.edgeVerified !== true || forecast.payoutSource !== 'live_quote') {

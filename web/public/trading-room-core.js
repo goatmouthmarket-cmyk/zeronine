@@ -983,9 +983,12 @@ function renderCowIntelPanel(){
  const panel=$('cowIntelPanel');if(!panel)return;
  if(!cowIntelOpenTag){panel.hidden=true;return}
  const current=contracts.find(item=>cowIntelKey(item)===cowIntelKey(cowIntelOpenTag));
- if(!current){panel.hidden=true;return}
+ if(!current){cowIntelOpenTag=null;panel.hidden=true;return}
  cowIntelOpenTag=current;const tag=current;
  const intel=cowIntelStatus(tag,{feedConnected:lastRoomState?.feedConnected!==false});
+ // A payout, edge and return only exist once Deriv quotes the contract. Without
+ // that quote the card says so with a dash instead of a placeholder zero.
+ const quoted=tag.payoutSource==='live_quote';
  const market=(lastRoomState?.markets||[]).find(item=>item?.symbol===tag.symbol)||null;
  const digits=(Array.isArray(market?.recentTicks)?market.recentTicks:[]).slice(-5).map(tick=>Number(tick?.digit)).filter(digit=>Number.isInteger(digit)&&digit>=0&&digit<=9);
  const history=cowIntelHistory(tag);
@@ -996,8 +999,8 @@ function renderCowIntelPanel(){
  if(body)body.replaceChildren(
   cowIntelRow('Estimated probability',cowIntelPct(tag.p)),
   cowIntelRow('Confidence',cowIntelPct(tag.confidence)),
-  cowIntelRow('Statistical edge',cowIntelSigned(tag.edge)+(tag.edgeVerified===true||tag.payoutSource==='live_quote'?' verified':' estimate'),Number(tag.edge)>0?'good':Number(tag.edge)<0?'bad':''),
-  cowIntelRow('Expected ROI',cowIntelSigned(tag.roi),Number(tag.roi)>0?'good':Number(tag.roi)<0?'bad':''),
+  cowIntelRow('Statistical edge',quoted?cowIntelSigned(tag.edge)+(tag.edgeVerified===true||tag.payoutSource==='live_quote'?' verified':' estimate'):'--',quoted&&Number(tag.edge)>0?'good':quoted&&Number(tag.edge)<0?'bad':''),
+  cowIntelRow('Expected ROI',quoted?cowIntelSigned(tag.roi):'--',quoted&&Number(tag.roi)>0?'good':quoted&&Number(tag.roi)<0?'bad':''),
   cowIntelRow('Fair probability',cowIntelPct(tag.base)),
   cowIntelRow('Historical frequency',cowIntelPct(tag.historicalFrequency)),
   cowIntelRow('Recent frequency',cowIntelPct(tag.recentFrequency)),
@@ -1006,7 +1009,6 @@ function renderCowIntelPanel(){
   cowIntelRow('Feed freshness',age===null?'--':age<2500?(age/1000).toFixed(1)+'s ago':Math.round(age/1000)+'s ago (stale)'),
   cowIntelRow('Latest digits',digits.length?digits.join(' '):'--'),
   cowIntelRow('Previous result',history.length?String(history[0].status).toUpperCase():'No settled trade yet'),
-  cowIntelRow('Status reason',intel.reason||pastureSetup(tag).reason||'--'),
  );
  if(footer){
   footer.replaceChildren();
@@ -1981,16 +1983,21 @@ canvas.addEventListener('pointerdown',event=>{
  const tag=cowIntelAtClientPoint(event.clientX,event.clientY);
  if(!tag)return;
  event.preventDefault();event.stopImmediatePropagation();
- cowIntelGesture={pointerId:event.pointerId,x:event.clientX,y:event.clientY,tag};
+ cowIntelGesture={pointerId:event.pointerId,x:event.clientX,y:event.clientY,tag,at:Date.now()};
 },true);
 canvas.addEventListener('pointerup',event=>{
  const gesture=cowIntelGesture;cowIntelGesture=null;
  if(!gesture||gesture.pointerId!==event.pointerId)return;
  if(Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>16)return;
+ if(Date.now()-(gesture.at||0)>700)return;
  event.preventDefault();event.stopImmediatePropagation();
  openCowIntel(gesture.tag);
 },true);
 $('cowIntelClose')?.addEventListener('click',closeCowIntel);
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&cowIntelOpenTag)closeCowIntel()});
+canvas.addEventListener('pointercancel',()=>{cowIntelGesture=null});
+// A tap anywhere outside the detail card dismisses it, so it can never sit
+// stuck over the pasture waiting for the small close button.
+window.addEventListener('pointerdown',event=>{const panel=$('cowIntelPanel');if(panel&&cowIntelOpenTag&&!panel.contains(event.target))closeCowIntel()},true);
 loadRangerAutoSettings();renderRangerAutoHud();})();
 
