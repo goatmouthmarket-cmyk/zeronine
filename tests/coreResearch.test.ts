@@ -1,7 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CoreResearch, type ResearchPersistence } from '../src/core/coreResearch.ts';
-import type { CoreMarketInput } from '../src/core/predictionEngine.ts';
+import { CORE_CONTRACT_POLICY, type CoreMarketInput } from '../src/core/predictionEngine.ts';
+type PaperRow={direction:string;barrier:number};
+/** A digit that settles this paper contract as a win, for every family. */
+const winningDigit=(row:PaperRow):number=>{
+ if(row.direction==='over')return row.barrier+1;
+ if(row.direction==='under')return row.barrier-1;
+ if(row.direction==='even')return 2;
+ if(row.direction==='odd')return 3;
+ if(row.direction==='matches')return row.barrier;
+ let digit=0;while(digit===row.barrier)digit+=1;return digit;
+};
+/** A digit that settles it as a loss, for every family. */
+const losingDigit=(row:PaperRow):number=>{
+ if(row.direction==='even')return 3;
+ if(row.direction==='odd')return 2;
+ if(row.direction==='matches')return (row.barrier+1)%10;
+ return row.barrier;
+};
 const BASE=1_800_000_000_000;
 function deferred<T>(){let resolve!:(value:T)=>void;const promise=new Promise<T>(r=>{resolve=r});return{promise,resolve};}
 class Memory implements ResearchPersistence {
@@ -31,7 +48,7 @@ test('research requests proposals only, settles exactly the next tick and persis
  await s.research.step('a');assert.equal(proposals,1);
  const opened=s.research.snapshot('a').recent[0];assert.equal(opened.status,'open');
  await s.research.step('a');assert.equal(s.research.snapshot('a').run?.settled,0);
- s.append(opened.direction==='over'?opened.barrier+1:opened.barrier-1,{sameSecond:true});
+ s.append(winningDigit(opened),{sameSecond:true});
  await s.research.step('a');await s.research.flush();
  const snap=s.research.snapshot('a');
  assert.equal(snap.run?.settled,1);assert.equal(snap.run?.wins,1);assert.ok(Math.abs(snap.run!.netProfit-.2)<1e-12);
@@ -54,7 +71,7 @@ test('ticks arriving while quoting do not get counted as the virtual exit',async
  s.append(9);s.append(8);gate.resolve({askPrice:1,payout:1.2});await pending;
  const row=s.research.snapshot('a').recent[0];assert.equal(row.entrySequence,62);
  await s.research.step('a');assert.equal(s.research.snapshot('a').run?.settled,0);
- s.append(row.barrier);await s.research.step('a');
+ s.append(losingDigit(row));await s.research.step('a');
  assert.equal(s.research.snapshot('a').run?.losses,1);
  s.research.close();await s.research.flush();
 });
@@ -62,7 +79,7 @@ test('pause finishes an existing virtual trade but starts no next trade',async()
  const s=setup();let proposals=0;
  s.research.start('a',s.config,async()=>{proposals++;return{askPrice:1,payout:1.2}},()=>[],async()=>true);
  await s.research.step('a');const row=s.research.snapshot('a').recent[0];
- s.research.stop('a');s.append(row.barrier);await s.research.step('a');await s.research.step('a');
+ s.research.stop('a');s.append(losingDigit(row));await s.research.step('a');await s.research.step('a');
  assert.equal(s.research.snapshot('a').run?.losses,1);assert.equal(proposals,1);
  s.research.close();await s.research.flush();
 });
@@ -77,7 +94,7 @@ test('gaps and reconnects become missing evidence, never wins or losses',async()
 test('loss budget stops before a further full-stake loss could exceed it',async()=>{
  const s=setup();let quotes=0;
  s.research.start('a',{...s.config,maxLoss:1.5},async()=>{quotes++;return{askPrice:1,payout:1.2}},()=>[],async()=>true);
- await s.research.step('a');s.append(s.research.snapshot('a').recent[0].barrier);await s.research.step('a');await s.research.step('a');
+ await s.research.step('a');s.append(losingDigit(s.research.snapshot('a').recent[0]));await s.research.step('a');await s.research.step('a');
  assert.equal(s.research.snapshot('a').run?.netProfit,-1);assert.equal(s.research.snapshot('a').running,false);assert.equal(quotes,1);
  s.research.close();await s.research.flush();
 });
@@ -110,7 +127,7 @@ test('Auto activation requires completed evidence and explicit saved consent, an
   await s.research.step('a');
   const row=s.research.snapshot('a').recent[0];
   assert.equal(row.status,'open');
-  s.append(row.direction==='over'?row.barrier+1:row.barrier-1);
+  s.append(winningDigit(row));
   await s.research.step('a');
  }
  await s.research.flush();
@@ -132,7 +149,7 @@ test('Auto activation requires completed evidence and explicit saved consent, an
 });
 test('negative paper return or incomplete evidence cannot unlock Auto even after enough settlements',async()=>{
  const s=setup();
- const saved={id:'run-1',engineVersion:'core-v1',contractPolicy:'balanced-over-under-v1',stake:1,startingBalance:100,takeProfit:0,maxLoss:0,balance:99,
+ const saved={id:'run-1',engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,stake:1,startingBalance:100,takeProfit:0,maxLoss:0,balance:99,
   startedAt:BASE-200000,settled:200,wins:180,losses:20,netProfit:-1,maxDrawdown:2,peakBalance:101,phase:'Paused',running:false,
   missing:0,baselineExpectedWins:180,predictedExpectedWins:180,fills:200,totalStaked:200,
   probabilitySquaredError:15,baselineSquaredError:20,quoteBreakevenSum:190,lastSettledAt:BASE-1000,autoEnabled:false,activationEvidence:null};
@@ -171,12 +188,12 @@ test('short target-limited runs accumulate pilot evidence while each virtual ban
  const s=setup(),config={...s.config,takeProfit:.1};
  s.research.start('a',config,async()=>({askPrice:1,payout:1.2}),()=>[],async()=>true);
  await s.research.step('a');let row=s.research.snapshot('a').recent[0];
- s.append(row.direction==='over'?row.barrier+1:row.barrier-1);await s.research.step('a');
+ s.append(winningDigit(row));await s.research.step('a');
  assert.equal(s.research.snapshot('a').running,false);assert.equal(s.research.snapshot('a').readiness.settled,1);
  const next=s.research.start('a',config,async()=>({askPrice:1,payout:1.2}),()=>[],async()=>true);
  assert.equal(next.run?.netProfit,0);assert.equal(next.run?.balance,100);assert.equal(next.readiness.settled,1);
  await s.research.step('a');row=s.research.snapshot('a').recent[0];
- s.append(row.direction==='over'?row.barrier+1:row.barrier-1);await s.research.step('a');
+ s.append(winningDigit(row));await s.research.step('a');
  const snapshot=s.research.snapshot('a');
  assert.equal(snapshot.running,false);assert.equal(snapshot.run?.settled,1);
  assert.equal(snapshot.readiness.settled,2);assert.equal(snapshot.readiness.runCount,2);
@@ -186,7 +203,7 @@ test('short target-limited runs accumulate pilot evidence while each virtual ban
 test('restarting research retains previous losses and missing examples in the pilot record',async()=>{
  const s=setup(),quote=async()=>({askPrice:1,payout:1.2});
  s.research.start('a',s.config,quote,()=>[],async()=>true);
- await s.research.step('a');s.append(s.research.snapshot('a').recent[0].barrier);await s.research.step('a');
+ await s.research.step('a');s.append(losingDigit(s.research.snapshot('a').recent[0]));await s.research.step('a');
  s.research.stop('a');s.research.start('a',s.config,quote,()=>[],async()=>true);
  await s.research.step('a');s.append(9,{gap:2});await s.research.step('a');
  s.research.stop('a');const next=s.research.start('a',s.config,quote,()=>[],async()=>true);
@@ -198,7 +215,7 @@ test('restarting research retains previous losses and missing examples in the pi
 test('expired or account/policy-incompatible pilot records cannot carry evidence into a new run',async()=>{
  const s=setup(),quote=async()=>({askPrice:1,payout:1.2});
  s.research.start('a',s.config,quote,()=>[],async()=>true);await s.research.step('a');
- const row=s.research.snapshot('a').recent[0];s.append(row.barrier);await s.research.step('a');s.research.stop('a');
+ const row=s.research.snapshot('a').recent[0];s.append(losingDigit(row));await s.research.step('a');s.research.stop('a');
  s.advance(8*86400000);
  const fresh=s.research.start('a',s.config,quote,()=>[],async()=>true);
  assert.equal(fresh.readiness.settled,0);assert.equal(fresh.readiness.netProfit,0);assert.equal(fresh.readiness.runCount,1);
@@ -214,11 +231,11 @@ test('expired or account/policy-incompatible pilot records cannot carry evidence
 test('an active run crossing evidence expiry starts a fresh pilot without reviving old outcomes',async()=>{
  const s=setup(),quote=async()=>({askPrice:1,payout:1.2});
  s.research.start('a',s.config,quote,()=>[],async()=>true);await s.research.step('a');
- s.append(s.research.snapshot('a').recent[0].barrier);await s.research.step('a');
+ s.append(losingDigit(s.research.snapshot('a').recent[0]));await s.research.step('a');
  assert.equal(s.research.snapshot('a').readiness.netProfit,-1);
  s.advance(8*86400000);s.append(9);
  await s.research.step('a');const row=s.research.snapshot('a').recent[0];
- s.append(row.direction==='over'?row.barrier+1:row.barrier-1);await s.research.step('a');
+ s.append(winningDigit(row));await s.research.step('a');
  const next=s.research.snapshot('a');
  assert.equal(next.run?.settled,2);assert.equal(next.readiness.settled,1);
  assert.ok(Math.abs(next.readiness.netProfit-.2)<1e-12);assert.equal(next.readiness.fills,1);
@@ -227,7 +244,7 @@ test('an active run crossing evidence expiry starts a fresh pilot without revivi
 
 test('activation expires with the oldest pilot evidence even when activation itself is recent',async()=>{
  const s=setup();
- const saved={id:'oldest-window',engineVersion:'core-v1',contractPolicy:'balanced-over-under-v1',stake:1,startingBalance:100,takeProfit:0,maxLoss:0,balance:110,
+ const saved={id:'oldest-window',engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,stake:1,startingBalance:100,takeProfit:0,maxLoss:0,balance:110,
   startedAt:BASE-6*86400000,settled:200,wins:180,losses:20,netProfit:10,maxDrawdown:2,peakBalance:110,phase:'Paused',running:false,
   missing:0,baselineExpectedWins:160,predictedExpectedWins:162,fills:200,totalStaked:200,
   probabilitySquaredError:15,baselineSquaredError:20,quoteBreakevenSum:190,lastSettledAt:BASE-1000,autoEnabled:false,activationEvidence:null};
@@ -257,4 +274,25 @@ test('legacy interrupted fills count as missing in both coverage and derived pil
  assert.equal(secondRestart.snapshot('a').coverage.missing,1);
  assert.equal(secondRestart.snapshot('a').readiness.missing,1);
  restored.close();secondRestart.close();await restored.flush();await secondRestart.flush();
+});
+
+test('research paper-tests every digit family, not just Over/Under',async()=>{
+ const s=setup(),quote=async()=>({askPrice:1,payout:1.2});
+ s.research.start('a',{...s.config,takeProfit:0,maxLoss:0},quote,()=>[],async()=>true);
+ const seen=new Set<string>();
+ for(let i=0;i<16;i++){
+  await s.research.step('a');
+  const row=s.research.snapshot('a').recent[0];
+  if(!row||row.status!=='open')continue;
+  seen.add(row.direction);
+  s.append(winningDigit(row));
+  await s.research.step('a');
+ }
+ await s.research.flush();
+ assert.ok(seen.size>=4,'the scout rotates across families: '+[...seen].join(','));
+ assert.ok(seen.has('even')&&seen.has('odd'),'parity contracts are paper tested');
+ assert.ok(seen.has('matches')||seen.has('differs'),'matched-digit contracts are paper tested');
+ const snapshot=s.research.snapshot('a');
+ assert.ok(snapshot.run!.wins>=4,'settlement follows the family rule');
+ s.research.close();await s.research.flush();
 });

@@ -5,7 +5,9 @@
 import { classifyCoreForecast, type CoreSignalTone } from './signalQuality.ts';
 
 export const CORE_ENGINE_VERSION = 'core-v1' as const;
-export const CORE_CONTRACT_POLICY = 'balanced-over-under-v1' as const;
+// The research pool now covers every digit family (parity, matched and differs
+// included), so its evidence can never be reused for the older Over/Under pool.
+export const CORE_CONTRACT_POLICY = 'balanced-all-digits-v1' as const;
 /** Default pasture pool. All valid contracts remain available for explicit manual analysis. */
 export function isCorePastureCandidate(candidate: {baseWin:number}): boolean {
   return Number.isFinite(candidate.baseWin) && candidate.baseWin >= .7 && candidate.baseWin <= .8;

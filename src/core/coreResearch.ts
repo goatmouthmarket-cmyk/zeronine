@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { CORE_CONTRACT_POLICY, isCorePastureCandidate, rankCoreCandidates, evaluateCoreQuote, type CoreDecision, type CoreMarketInput, type CoreLessonEvidence } from './predictionEngine.ts';
+import { CORE_CONTRACT_POLICY, coreForecastWon, rankCoreForecasts, evaluateCoreQuote, type CoreDecision, type CoreForecast, type CoreForecastKind, type CoreMarketInput, type CoreLessonEvidence } from './predictionEngine.ts';
 
 export type ResearchConfig = { stake:number; startingBalance:number; takeProfit:number; maxLoss:number };
 type ResearchQuote = { askPrice:number; payout:number };
-type Result = { id:string; runId:string; market:string; direction:'over'|'under'; barrier:number; status:'open'|'won'|'lost'|'missing'; stake:number; profit:number|null; entryDigit:number; exitDigit:number|null; quotedPayout:number; settledAt:number|null; decisionId:string; engineVersion:string; contractPolicy:typeof CORE_CONTRACT_POLICY; entrySequence:number; openedAt:number; pilotWindowStartedAt?:number; segment:string; probability:number; baselineProbability:number };
+/** One paper contract the scout may hold. Families are the same six the pasture offers. */
+export type ResearchContract = { market:string; direction:CoreForecastKind; barrier:number };
+type Result = { id:string; runId:string; market:string; direction:CoreForecastKind; barrier:number; status:'open'|'won'|'lost'|'missing'; stake:number; profit:number|null; entryDigit:number; exitDigit:number|null; quotedPayout:number; settledAt:number|null; decisionId:string; engineVersion:string; contractPolicy:typeof CORE_CONTRACT_POLICY; entrySequence:number; openedAt:number; pilotWindowStartedAt?:number; segment:string; probability:number; baselineProbability:number };
 export type ActivationEvidence = {engineVersion:'core-v1';contractPolicy:typeof CORE_CONTRACT_POLICY;startedAt?:number;activatedAt:number;lastSettledAt:number;settled:number;fills:number;missing:number;netProfit:number;modelBrier:number;baselineBrier:number};
 export type PilotEvidence = {accountId:string;engineVersion:'core-v1';contractPolicy:typeof CORE_CONTRACT_POLICY;startedAt:number;lastSettledAt:number;settled:number;fills:number;missing:number;netProfit:number;totalStaked:number;probabilitySquaredError:number;baselineSquaredError:number;quoteBreakevenSum:number;runCount:number};
 export type ResearchRun = ResearchConfig & { id:string; engineVersion:'core-v1'; contractPolicy:typeof CORE_CONTRACT_POLICY; balance:number; startedAt:number; settled:number; wins:number; losses:number; netProfit:number; maxDrawdown:number; peakBalance:number; phase:string; running:boolean; missing:number; baselineExpectedWins:number; predictedExpectedWins:number; fills:number; totalStaked:number; probabilitySquaredError:number; baselineSquaredError:number; quoteBreakevenSum:number; lastSettledAt:number; autoEnabled:boolean; activationEvidence:ActivationEvidence|null; pilotEvidence?:PilotEvidence };
@@ -14,7 +16,7 @@ export interface ResearchPersistence {
  readResearchResults(accountId:string,runId:string,limit?:number):Promise<Record<string,unknown>[]>;
  saveDecision(accountId:string,snapshot:{id:string;engineVersion:string;[key:string]:unknown}):Promise<void>;
 }
-type Slot = { run:ResearchRun; recent:Result[]; pending:Result|null; busy:boolean; serial:number; lastCutoff:string; quote:(decision:CoreDecision,stake:number)=>Promise<ResearchQuote>; lessons:()=>CoreLessonEvidence[]; authorized:()=>Promise<boolean>; persistenceFailed:boolean; writes:Promise<void> };
+type Slot = { run:ResearchRun; recent:Result[]; pending:Result|null; busy:boolean; serial:number; lastCutoff:string; quote:(contract:ResearchContract,stake:number)=>Promise<ResearchQuote>; lessons:()=>CoreLessonEvidence[]; authorized:()=>Promise<boolean>; persistenceFailed:boolean; writes:Promise<void> };
 export interface ResearchReadiness {ready:boolean;reason:string;settled:number;target:number;missing:number;fills:number;modelBrier:number|null;baselineBrier:number|null;pilotOnly:boolean;netProfit:number;runCount:number;startedAt:number|null;lastSettledAt:number|null}
 export interface CoreResearchOptions { now?:()=>number; intervalMs?:number|false }
 
@@ -198,7 +200,7 @@ export class CoreResearch {
     const next=anchor>=0?ticks[anchor+1]:null;
     if(next){
      if(next.sequence!==pending.entrySequence+1||String(next.segment??'')!==pending.segment||!Number.isInteger(next.digit)||next.digit<0||next.digit>9){this.missing(account,slot,pending);return;}
-     const won=pending.direction==='over'?next.digit>pending.barrier:next.digit<pending.barrier;
+     const won=coreForecastWon(pending.direction,pending.barrier,next.digit);
      pending.exitDigit=next.digit;pending.status=won?'won':'lost';pending.profit=won?pending.quotedPayout-pending.stake:-pending.stake;pending.settledAt=next.epoch*1000;
      slot.pending=null;slot.run.settled++;if(won)slot.run.wins++;else slot.run.losses++;
      slot.run.baselineExpectedWins+=pending.baselineProbability;slot.run.predictedExpectedWins+=pending.probability;
@@ -226,11 +228,22 @@ export class CoreResearch {
    }
    if(!slot.run.running||serial!==slot.serial||this.closed)return;
    if(!this.affordable(slot,slot.run.stake)){this.persist(account,slot);return;}
-   const candidates=rankCoreCandidates(markets,slot.lessons(),this.now()).filter(isCorePastureCandidate);
-   const chosen=candidates[0];if(!chosen){slot.run.phase='Waiting for fresh prices';return;}
-   const key=chosen.decisionId;if(key===slot.lastCutoff)return;slot.lastCutoff=key;
+   // Paper-test every digit family, not just Over/Under. Rotation by how many
+   // results each family already has keeps the run from fixating on the family
+   // with the highest fair probability (Differs) and never sampling the rest.
+   const candidates=rankCoreForecasts(markets,slot.lessons(),this.now()).filter(forecast=>
+     forecast.status!=='stale_market'&&forecast.status!=='insufficient_data'&&Number.isFinite(forecast.probability));
+   if(!candidates.length){slot.run.phase='Waiting for fresh prices';return;}
+   const tested=new Map<string,number>();
+   for(const row of slot.recent)tested.set(row.direction,(tested.get(row.direction)??0)+1);
+   const chosen=[...candidates].sort((a,b)=>{
+     const countA=tested.get(a.kind)??0,countB=tested.get(b.kind)??0;
+     if(countA!==countB)return countA-countB;
+     return (b.probabilityEdge??0)-(a.probabilityEdge??0);
+   })[0];
+   slot.lastCutoff=chosen.forecastId;
    slot.run.phase='Checking a live quote';
-   const offered=await slot.quote(chosen,slot.run.stake);
+   const offered=await slot.quote({market:chosen.market,direction:chosen.kind,barrier:Number(chosen.barrier??0)},slot.run.stake);
    if(serial!==slot.serial||!slot.run.running||this.closed)return;
    if(!Number.isFinite(offered.askPrice)||offered.askPrice<=0||offered.askPrice>slot.run.stake+1e-9)throw Error('Invalid paper quote');
    if(!this.affordable(slot,offered.askPrice)){this.persist(account,slot);return;}
@@ -238,13 +251,18 @@ export class CoreResearch {
    // consecutive tick can settle it; ticks observed during quoting are not wins.
    const market=this.markets().find(m=>m.symbol===chosen.market),ticks=market?.recentTicks??[],entry=ticks[ticks.length-1];
    if(market?.fresh===false||!entry||!Number.isInteger(entry.sequence))return;
-   const refreshed=rankCoreCandidates([market!],slot.lessons(),this.now()).find(c=>c.direction===chosen.direction&&c.barrier===chosen.barrier);
+   const refreshed=rankCoreForecasts([market!],slot.lessons(),this.now()).find(c=>c.kind===chosen.kind&&Number(c.barrier??0)===Number(chosen.barrier??0));
    if(!refreshed)return;
-   const final=evaluateCoreQuote(refreshed,offered.askPrice,offered.payout,this.now());
+   // Over/Under forecasts carry the shared Core decision; repricing it keeps the
+   // saved decision snapshot identical to the quoted contract. Other families
+   // keep their published probability and a labelled live payout only.
+   const final=refreshed.decision?evaluateCoreQuote(refreshed.decision,offered.askPrice,offered.payout,this.now()):null;
+   const probability=final?.estWin??refreshed.probability;
+   const baselineProbability=final?.baseWin??refreshed.baseProbability;
    const pilot=this.ensurePilot(account,slot.run);
-   const result:Result={id:randomUUID(),runId:slot.run.id,market:chosen.market,direction:chosen.direction,barrier:chosen.barrier,status:'open',stake:offered.askPrice,profit:null,entryDigit:entry.digit,exitDigit:null,quotedPayout:offered.payout,settledAt:null,decisionId:[account,final.decisionId,final.probability].join(':'),engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,entrySequence:entry.sequence!,openedAt:this.now(),pilotWindowStartedAt:pilot.startedAt,segment:String(entry.segment??''),probability:final.estWin,baselineProbability:final.baseWin};
+   const result:Result={id:randomUUID(),runId:slot.run.id,market:chosen.market,direction:chosen.kind,barrier:Number(chosen.barrier??0),status:'open',stake:offered.askPrice,profit:null,entryDigit:entry.digit,exitDigit:null,quotedPayout:offered.payout,settledAt:null,decisionId:[account,final?.decisionId??refreshed.forecastId,probability].join(':'),engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,entrySequence:entry.sequence!,openedAt:this.now(),pilotWindowStartedAt:pilot.startedAt,segment:String(entry.segment??''),probability,baselineProbability};
    slot.pending=result;slot.run.fills++;pilot.fills++;slot.recent.unshift(result);slot.recent=slot.recent.slice(0,20);slot.run.phase='Virtual trade open';
-   this.persist(account,slot,result,final);
+   this.persist(account,slot,result,final??undefined);
   }catch{if(!slot.persistenceFailed&&serial===slot.serial)slot.run.phase='Quote unavailable · waiting';}
   finally{slot.busy=false;}
  }
