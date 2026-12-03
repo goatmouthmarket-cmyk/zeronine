@@ -34,14 +34,17 @@ test('the scout stacks under the level icon instead of chasing it down the page'
   assert.match(scout, /document\.getElementById\('playerHud'\) \|\| hud/, 'the anchor is the whole HUD group, not just the round icon');
 });
 
-test('the level chip and research count sit inline in the markets row', () => {
-  assert.match(html, /<style id="hud-inline-row-css">/, 'the inline row has its own styles');
-  assert.match(html, /<script id="hud-inline-row">/, 'the pasture moves the chips into the row on load');
-  assert.match(html, /summary\.insertBefore\(level, title\)/, 'the LV chip is placed before the markets title');
-  assert.match(html, /scout\.dataset\.inline = 'true'; summary\.insertBefore\(scout, title\)/, 'the research launcher sits beside it');
-  assert.match(html, /#inspector \.target-menu>summary #coreResearchHud\{position:static!important/, 'the launcher stops floating');
-  assert.match(html, /#hud\.hud-inline-level \.level-details\{position:absolute!important/, 'the level list opens as a popover');
-  assert.doesNotMatch(html, /#playerHud\{[^}]*pointer-events:auto/, 'the emptied level shell stops catching taps');
+test('the level chip and research scout sit on the HUD inline with the market icon', () => {
+  assert.match(html, /<style id="hud-inline-row-css">/, 'the HUD row has its own styles');
+  assert.match(html, /<script id="hud-inline-row">/, 'the pasture anchors the row on load');
+  assert.doesNotMatch(html, /summary\.insertBefore\(level, title\)/, 'the chips are not nested in the markets summary');
+  assert.doesNotMatch(html, /#inspector \.target-menu>summary #coreResearchHud\{position:static!important/, 'the launcher no longer lives inside the panel');
+  assert.match(html, /if \(scout\.parentElement !== hud\) hud\.appendChild\(scout\)/, 'the scout moves into the HUD group');
+  assert.match(html, /const icon = menu && menu\.querySelector\('\.target-icon'\)/, 'the row follows the market icon');
+  assert.match(html, /iconRect\.top \+ iconRect\.height \/ 2/, 'the row is vertically inline with that icon');
+  assert.match(html, /innerWidth - iconRect\.left \+ gap/, 'it sits beside the icon, outside the panel');
+  assert.match(html, /#playerHud>#coreResearchHud\{position:static!important/, 'the launcher is part of the HUD row');
+  assert.match(html, /#playerHud>#hud \.level-details\{position:absolute!important/, 'the level list opens as a popover');
 });
 
 test('the research launcher renders a count and leaves the markets row alone', () => {

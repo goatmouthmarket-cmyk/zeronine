@@ -71,8 +71,8 @@
 @keyframes crhScout{50%{transform:translateY(-1.5px)}}
 @keyframes crhArrow{0%{opacity:0;transform:translateX(0)}20%,80%{opacity:1}100%{opacity:0;transform:translateX(120px)}}
 @media(max-width:999.98px){
- html[data-core-research-hud="true"] #playerHud{top:var(--crh-level-top,64px)!important;right:max(8px,env(safe-area-inset-right))!important;left:auto!important;bottom:auto!important;transform:none!important}
- #coreResearchHud{right:max(8px,env(safe-area-inset-right));width:min(226px,calc(100vw - 16px))}
+ /* The pasture keeps the launcher inside the HUD row and anchors that row to
+    the Markets icon, so it needs no column of its own here. */
  .crh-banner{min-height:56px;padding:5px 8px 5px 4px;gap:6px}
  .crh-mini{flex-basis:57px;height:43px}
  .crh-banner-copy strong{font-size:11px}

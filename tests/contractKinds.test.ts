@@ -46,3 +46,15 @@ test('the research scout lists every family it paper trades', () => {
   assert.match(scout, /kind === 'matches' \|\| kind === 'differs'/, 'matched digits are labelled');
   assert.doesNotMatch(scout, /trade\.direction === 'under' \? 'Under ' : 'Over '/, 'no Over/Under-only label remains');
 });
+
+test('the herd carries several cows for parity and matched digits', () => {
+  const room = read('web/public/trading-room-core.js');
+  assert.match(room, /const parityMarkets=\[\.\.\.new Set\(coreForecasts\.filter\(f=>usableForecast\(f\)&&\(f\.kind==='even'\|\|f\.kind==='odd'\)\)/, 'parity reads several markets');
+  assert.match(room, /for\(const market of parityMarkets\)/, 'each parity market contributes its Even and Odd pair');
+  assert.match(room, /const matchMarkets=\[\.\.\.new Set\(coreForecasts\.filter\(f=>usableForecast\(f\)&&f\.kind==='matches'\)/, 'matched digits read several markets');
+  assert.match(room, /for\(const market of matchMarkets\)/, 'each digit market contributes a Match and a Differ cow');
+  assert.match(room, /const CONTRACT_FAMILIES=\{over:'range',under:'range',even:'parity',odd:'parity',matches:'digits',differs:'digits'\}/, 'contracts are grouped by family');
+  assert.match(room, /function contractFamily\(tag\)\{return CONTRACT_FAMILIES\[/, 'each contract lands in one family bucket');
+  assert.match(room, /for\(let step=0;step<order\.length&&!picked;step\+\+\)\{/, 'cows are dealt across families in turn');
+  assert.doesNotMatch(room, /v\.contract=contracts\[i%contracts\.length\]/, 'one-family round robin is gone');
+});
