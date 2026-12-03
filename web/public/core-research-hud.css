@@ -16,6 +16,7 @@
 .crh-banner-copy strong{font-size:12px}
 .crh-banner-copy small{font-size:10px;color:#64704f;overflow-wrap:anywhere}
 .crh-mini-results{font-size:9px;color:#776248;font-variant-numeric:tabular-nums}
+.crh-count{display:none}
 .crh-chevron{font-size:18px;color:#53734d}
 .is-open .crh-chevron{transform:rotate(180deg)}
 .crh-panel{position:fixed;z-index:64;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:8px;padding:12px;overflow:hidden;overscroll-behavior:contain;border-radius:15px;background:#fff7e7;box-shadow:0 12px 32px #17372245;color:#294b36}

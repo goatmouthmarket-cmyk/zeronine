@@ -4,7 +4,7 @@
   const host = document.getElementById('coreResearchHud');
   if (!host || host.dataset.ready) return;
   host.dataset.ready = 'true';
-  host.innerHTML = `<button type="button" class="crh-banner" aria-expanded="false" aria-controls="coreResearchDropdown"><span class="crh-mini" aria-hidden="true"><img src="/research-logbook.svg" alt=""><i></i></span><span class="crh-banner-copy"><strong>Research scout</strong><small class="crh-mini-status">Checking research</small><span class="crh-mini-results">Virtual only</span></span><span class="crh-chevron" aria-hidden="true">⌄</span></button>
+  host.innerHTML = `<button type="button" class="crh-banner" aria-expanded="false" aria-controls="coreResearchDropdown"><span class="crh-mini" aria-hidden="true"><img src="/research-logbook.svg" alt=""><i></i></span><span class="crh-banner-copy"><strong>Research scout</strong><small class="crh-mini-status">Checking research</small><span class="crh-mini-results">Virtual only</span></span><b class="crh-count" aria-hidden="true">0/200</b><span class="crh-chevron" aria-hidden="true">⌄</span></button>
     <section id="coreResearchDropdown" class="crh-panel" aria-label="Research scout" hidden>
       <header><div><strong>Research scout</strong><small>Virtual only · no account funds</small></div><button type="button" class="crh-close" aria-label="Close research">×</button></header>
       <div class="crh-content"><div class="crh-scene"><img src="/research-scanner.svg" alt="A cow under the Brain's research scanner"><i class="crh-scan" aria-hidden="true"></i><i class="crh-shot" aria-hidden="true">➜</i><span class="crh-scene-status">Scout resting</span></div>
@@ -54,19 +54,27 @@
     const token = floor + 'px';
     if (document.documentElement.style.getPropertyValue('--crh-level-top') !== token) document.documentElement.style.setProperty('--crh-level-top',token);
     const quick = document.getElementById('marketHudQuick'), hud = document.getElementById('hud');
-    // Prefer the whole HUD group so the scout stacks under the mission line
-    // instead of covering it when the compact level card is not in view.
-    const level = visibleRect(quick) ? quick.closest('#inspector') || quick
-      : document.getElementById('playerHud') || hud;
-    const levelRect = visibleRect(level), hostWidth = Math.min(mobile ? 226 : 250,innerWidth - 16);
-    // One right-hand action column: align with the level icon, stack beneath
-    // it, and stay in the top band instead of chasing a tall panel downward.
-    const bandCeiling = Math.max(floor + 58, Math.min(mobile ? 216 : 268, innerHeight * .42));
-    const anchorBottom = levelRect ? levelRect.bottom + 7 : floor;
-    const right = Math.max(8, innerWidth - (levelRect ? levelRect.right : innerWidth - 12));
-    host.style.width = hostWidth + 'px'; host.style.left = 'auto'; host.style.right = right + 'px';
-    host.style.top = Math.max(floor, Math.min(anchorBottom, bandCeiling)) + 'px';
-    host.classList.toggle('is-level-open', hud?.open === true || document.querySelector('#inspector .target-menu')?.open === true);
+    // The pasture inlines this launcher in the Markets summary row (next to the
+    // market icon). Only a standalone launcher needs its own column maths.
+    const inline = host.dataset.inline === 'true';
+    if (!inline) {
+      // Prefer the whole HUD group so the scout stacks under the mission line
+      // instead of covering it when the compact level card is not in view.
+      const level = visibleRect(quick) ? quick.closest('#inspector') || quick
+        : document.getElementById('playerHud') || hud;
+      const levelRect = visibleRect(level), hostWidth = Math.min(mobile ? 226 : 250,innerWidth - 16);
+      // One right-hand action column: align with the level icon, stack beneath
+      // it, and stay in the top band instead of chasing a tall panel downward.
+      const bandCeiling = Math.max(floor + 58, Math.min(mobile ? 216 : 268, innerHeight * .42));
+      const anchorBottom = levelRect ? levelRect.bottom + 7 : floor;
+      const right = Math.max(8, innerWidth - (levelRect ? levelRect.right : innerWidth - 12));
+      host.style.width = hostWidth + 'px'; host.style.left = 'auto'; host.style.right = right + 'px';
+      host.style.top = Math.max(floor, Math.min(anchorBottom, bandCeiling)) + 'px';
+      host.classList.toggle('is-level-open', hud?.open === true || document.querySelector('#inspector .target-menu')?.open === true);
+    } else {
+      for (const property of ['left','right','top','width']) host.style.removeProperty(property);
+      host.classList.remove('is-level-open');
+    }
     if (!opened) return;
     const height = Math.min(innerHeight, window.visualViewport?.height || innerHeight), rect = banner.getBoundingClientRect(), width = Math.min(350, innerWidth - 16), top = Math.max(8, Math.min(rect.bottom + 6, height - 180)), left = Math.max(8, Math.min(rect.left, innerWidth - width - 8));
     let bottom = height - (innerWidth <= 700 ? 128 : 36);
@@ -85,6 +93,7 @@
     const run = state?.run, ready = state?.readiness, settled = Math.max(0, Number(ready?.settled ?? run?.settled) || 0), target = Math.max(1, Number(ready?.target) || 200), running = state?.running === true;
     host.classList.toggle('is-running', running && connected); $('.crh-mini-status').textContent = phase(); $('.crh-scene-status').textContent = phase();
     $('.crh-mini-results').textContent = state ? 'Core ' + settled + '/' + target + (run ? ' · run ' + signed(run.netProfit || 0) : ' · virtual') : 'Virtual only';
+    $('.crh-count').textContent = settled + '/' + target;
     $('.crh-profit').textContent = signed(run?.netProfit || 0); $('.crh-profit').classList.toggle('is-loss', Number(run?.netProfit) < 0);
     $('.crh-balance').textContent = 'Balance ' + amount(run?.balance ?? $('.crh-settings [name="startingBalance"]').value);
     $('.crh-results').textContent = String(run?.settled || 0); $('.crh-wins').textContent = (run?.wins || 0) + ' / ' + (run?.losses || 0); $('.crh-drop').textContent = amount(run?.maxDrawdown || 0);
@@ -133,7 +142,7 @@
     catch (error) { if (version === generation) { busy = false; render(); status(error.name === 'AbortError' ? 'Request timed out. Checking the saved run.' : error.message); } }
     finally { clearTimeout(timeout); if (activePost === controller) activePost = null; if (version === generation) { busy = false; $('.crh-run').disabled = !state || (!state.running && !state.available); } }
   }
-  banner.addEventListener('click',() => toggle(!opened)); $('.crh-close').addEventListener('click',() => toggle(false,true));
+  banner.addEventListener('click',event => { if (host.dataset.inline === 'true') { event.preventDefault(); event.stopPropagation(); } toggle(!opened); }); $('.crh-close').addEventListener('click',() => toggle(false,true));
   $('.crh-form').addEventListener('submit',event => {event.preventDefault(); void act(state?.running ? 'stop' : 'start');}); $('.crh-enable').addEventListener('click',() => void act('activate')); $('.crh-connect').addEventListener('click',() => parent.postMessage({type:'zeronine:room-navigate',page:'account'},location.origin));
   document.addEventListener('pointerdown',event => {if (opened && !host.contains(event.target)) toggle(false);});
   document.addEventListener('keydown',event => {if (opened && event.key === 'Escape') {event.preventDefault(); toggle(false,true);}});

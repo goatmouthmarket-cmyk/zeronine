@@ -33,3 +33,20 @@ test('the scout stacks under the level icon instead of chasing it down the page'
   assert.match(scout, /Math\.min\(anchorBottom, bandCeiling\)/, 'its top never runs past the band');
   assert.match(scout, /document\.getElementById\('playerHud'\) \|\| hud/, 'the anchor is the whole HUD group, not just the round icon');
 });
+
+test('the level chip and research count sit inline in the markets row', () => {
+  assert.match(html, /<style id="hud-inline-row-css">/, 'the inline row has its own styles');
+  assert.match(html, /<script id="hud-inline-row">/, 'the pasture moves the chips into the row on load');
+  assert.match(html, /summary\.insertBefore\(level, title\)/, 'the LV chip is placed before the markets title');
+  assert.match(html, /scout\.dataset\.inline = 'true'; summary\.insertBefore\(scout, title\)/, 'the research launcher sits beside it');
+  assert.match(html, /#inspector \.target-menu>summary #coreResearchHud\{position:static!important/, 'the launcher stops floating');
+  assert.match(html, /#hud\.hud-inline-level \.level-details\{position:absolute!important/, 'the level list opens as a popover');
+  assert.doesNotMatch(html, /#playerHud\{[^}]*pointer-events:auto/, 'the emptied level shell stops catching taps');
+});
+
+test('the research launcher renders a count and leaves the markets row alone', () => {
+  assert.match(scout, /<b class="crh-count" aria-hidden="true">0\/200<\/b>/, 'the launcher carries a count');
+  assert.match(scout, /\$\('\.crh-count'\)\.textContent = settled \+ '\/' \+ target;/, 'the count follows the saved result target');
+  assert.match(scout, /const inline = host\.dataset\.inline === 'true';/, 'placement knows when it is inline');
+  assert.match(scout, /event\.preventDefault\(\); event\.stopPropagation\(\);/, 'opening research does not toggle the markets panel');
+});
