@@ -4,6 +4,7 @@ import {
   type CoreForecastKind, type CoreForecastBoardSummary,
 } from './predictionEngine.ts';
 import { CoreResearch } from './coreResearch.ts';
+import { analyzeDigitWindows, type CoreDigitAnalysis } from './digitAnalysis.ts';
 import type { MarketRegistry } from './marketState.ts';
 import type { CoreEvidenceStore } from './coreEvidenceStore.ts';
 
@@ -48,10 +49,14 @@ export class CoreRuntime {
   this.forecasts.capture(forecasts);
   return forecasts;
  }
+ /** Independent 10/20/30/50/60-tick readings for every market on the feed. */
+ analysis():Array<{symbol:string;analysis:CoreDigitAnalysis}>{
+  return this.registry.coreMarkets().map(market=>({symbol:market.symbol,analysis:analyzeDigitWindows(market.recentTicks)}));
+ }
  /** Comparing all 40 contracts plus their best-per-family picks. */
- board(accountId?:string):{forecasts:CoreForecast[];ranking:CoreForecastBoardSummary;calibration:ReturnType<CoreForecastBoard['summary']>;policy:typeof CORE_FORECAST_POLICY}{
+ board(accountId?:string):{forecasts:CoreForecast[];ranking:CoreForecastBoardSummary;calibration:ReturnType<CoreForecastBoard['summary']>;policy:typeof CORE_FORECAST_POLICY;analysis:Array<{symbol:string;analysis:CoreDigitAnalysis}>}{
   const forecasts=this.allForecasts(accountId);
-  return {forecasts,ranking:rankCoreForecastBoard(forecasts),calibration:this.forecasts.summary(),policy:CORE_FORECAST_POLICY};
+  return {forecasts,ranking:rankCoreForecastBoard(forecasts),calibration:this.forecasts.summary(),policy:CORE_FORECAST_POLICY,analysis:this.analysis()};
  }
    /** A single forecast for a contract family, or null when data is unavailable. */
   forecast(accountId:string|undefined,market:string,kind:CoreForecastKind,barrier:number|null):CoreForecast|null{

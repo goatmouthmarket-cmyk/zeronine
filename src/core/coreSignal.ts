@@ -5,6 +5,10 @@ import {
 } from './predictionEngine.ts';
 import type { MarketRegistry } from './marketState.ts';
 import { classifyCoreForecast, type CoreSignalTone } from './signalQuality.ts';
+import {
+  analyzeDigitWindows,
+  type CoreDigitAnalysis, type CoreDigitTemperature, type CoreDigitTrend,
+} from './digitAnalysis.ts';
 
 /**
  * One public Core publication. It is built from the market feed only, so it is
@@ -53,6 +57,85 @@ export interface CoreSignalPayload {
   holds: boolean;
   feed: CoreSignalFeed;
   markets: CoreSignalMarket[];
+  /** Independent 10/20/30/50/60-tick readings for every market. */
+  digitAnalysis: CoreDigitAnalysisWire[];
+}
+
+/** The analysis as it travels: the same readings, rounded for one frame. */
+export interface CoreDigitAnalysisWire {
+  symbol: string;
+  engineVersion: CoreDigitAnalysis['engineVersion'];
+  windowSizes: readonly number[];
+  samples: number;
+  latestDigit: number | null;
+  distribution: number[];
+  frequency: number[];
+  hot: number[];
+  cold: number[];
+  trend: CoreDigitTrend[];
+  parity: CoreDigitAnalysis['parity'];
+  over: number[];
+  under: number[];
+  matches: number[];
+  differs: number[];
+  volatility: CoreDigitAnalysis['volatility'];
+  regime: CoreDigitAnalysis['regime'];
+  windows: CoreDigitWindowWire[];
+}
+
+export interface CoreDigitWindowWire {
+  window: number;
+  samples: number;
+  counts: number[];
+  frequency: number[];
+  smoothed: number[];
+  entropy: number;
+  volatility: number;
+  even: number;
+  odd: number;
+  over: number[];
+  under: number[];
+  matches: number[];
+  differs: number[];
+  zScores: number[];
+  temperature: CoreDigitTemperature[];
+  trend: CoreDigitTrend[];
+  evenTrend: CoreDigitTrend;
+  hot: number[];
+  cold: number[];
+}
+const round4 = (value: number): number => Math.round(value * 1e4) / 1e4;
+const roundAll = (values: readonly number[]): number[] => values.map(round4);
+function leanDigitAnalysis(symbol: string, analysis: CoreDigitAnalysis): CoreDigitAnalysisWire {
+  return {
+    symbol,
+    engineVersion: analysis.engineVersion,
+    windowSizes: analysis.windowSizes,
+    samples: analysis.samples,
+    latestDigit: analysis.latestDigit,
+    distribution: analysis.distribution.slice(),
+    frequency: roundAll(analysis.frequency),
+    hot: analysis.hot.slice(),
+    cold: analysis.cold.slice(),
+    trend: analysis.trend.slice(),
+    parity: { ...analysis.parity, even: round4(analysis.parity.even), odd: round4(analysis.parity.odd), recentEven: round4(analysis.parity.recentEven) },
+    over: roundAll(analysis.over),
+    under: roundAll(analysis.under),
+    matches: roundAll(analysis.matches),
+    differs: roundAll(analysis.differs),
+    volatility: { ...analysis.volatility, overall: round4(analysis.volatility.overall), short: round4(analysis.volatility.short), spread: round4(analysis.volatility.spread) },
+    regime: { ...analysis.regime, distance: round4(analysis.regime.distance), historicalEven: round4(analysis.regime.historicalEven), recentEven: round4(analysis.regime.recentEven) },
+    windows: analysis.windows.map(window => ({
+      window: window.window, samples: window.samples,
+      counts: window.counts.slice(), frequency: roundAll(window.frequency), smoothed: roundAll(window.smoothed),
+      entropy: round4(window.entropy), volatility: round4(window.volatility),
+      even: round4(window.even), odd: round4(window.odd),
+      over: roundAll(window.over), under: roundAll(window.under),
+      matches: roundAll(window.matches), differs: roundAll(window.differs),
+      zScores: roundAll(window.zScores), temperature: window.temperature.slice(), trend: window.trend.slice(),
+      evenTrend: window.evenTrend, hot: window.hot.slice(), cold: window.cold.slice(),
+    })),
+  };
 }
 
 /**
@@ -171,6 +254,7 @@ export function buildCoreSignal(registry: MarketRegistry, now = Date.now()): Cor
   // digits, a real quote and a positive edge whose lower bound clears zero.
   const opportunities = coreQualifiedOpportunities(full);
   const tickAge = (epoch: number | null): number | null => epoch === null ? null : Math.max(0, now - epoch * 1000);
+  const digitAnalysis = markets.map(market => leanDigitAnalysis(market.symbol, analyzeDigitWindows(market.recentTicks, now)));
   const described: CoreSignalMarket[] = snapshots.map(snapshot => ({
     symbol: snapshot.symbol,
     display: snapshot.display,
@@ -197,6 +281,7 @@ export function buildCoreSignal(registry: MarketRegistry, now = Date.now()): Cor
     status: ranking.status,
     reason: ranking.reason,
     holds: opportunities.length === 0,
+    digitAnalysis,
     feed: {
       connected: fresh > 0,
       markets: described.length,
