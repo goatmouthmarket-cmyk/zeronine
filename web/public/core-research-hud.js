@@ -22,6 +22,12 @@
   let state = null, opened = false, busy = false, stoppedForAuth = false, connected = false, identity = null, generation = 0, activeGet = null, activePost = null, lastTrade = null, shotTimer = 0;
   const amount = n => Number.isFinite(Number(n)) ? Number(n).toFixed(2) : '—';
   const signed = n => (Number(n) >= 0 ? '+' : '') + amount(n);
+  const contractLabel = (direction, barrier) => {
+    const kind = String(direction || '').toLowerCase(), digit = Number(barrier);
+    if (kind === 'even' || kind === 'odd') return kind === 'even' ? 'Even' : 'Odd';
+    if (kind === 'matches' || kind === 'differs') return (kind === 'matches' ? 'Match ' : 'Differ ') + (Number.isFinite(digit) ? digit : 0);
+    return (kind === 'under' ? 'Under ' : 'Over ') + (Number.isFinite(digit) ? digit : 0);
+  };
   const name = s => /^1HZ(\d+)V$/.test(s) ? 'Volatility ' + /^1HZ(\d+)V$/.exec(s)[1] + ' (1s)' : /^R_(\d+)$/.test(s) ? 'Volatility ' + /^R_(\d+)$/.exec(s)[1] : String(s || 'Market');
   const phase = () => {
     if (state && !connected) return 'Reconnecting';
@@ -96,7 +102,7 @@
     $('.crh-settings').querySelectorAll('input').forEach(input => { input.disabled = running || busy; });
     const activate = $('.crh-enable'); activate.hidden = !(state?.canActivate || state?.autoEnabled); activate.disabled = busy || state?.autoEnabled === true; activate.textContent = state?.autoEnabled ? 'Core enabled for Auto' : 'Use Core for Auto';
     const recent = Array.isArray(state?.recent) ? state.recent.slice(0, 2) : []; $('.crh-latest').replaceChildren();
-    for (const trade of recent) { const row = document.createElement('div'), label = document.createElement('span'), result = document.createElement('b'); label.textContent = name(trade.market) + ' · ' + (trade.direction === 'under' ? 'Under ' : 'Over ') + trade.barrier; result.textContent = trade.status === 'open' ? 'Open' : trade.profit == null ? 'Missing price' : signed(trade.profit); result.className = trade.status === 'lost' ? 'is-loss' : ''; row.append(label,result); $('.crh-latest').append(row); }
+    for (const trade of recent) { const row = document.createElement('div'), label = document.createElement('span'), result = document.createElement('b'); label.textContent = name(trade.market) + ' · ' + contractLabel(trade.direction, trade.barrier); result.textContent = trade.status === 'open' ? 'Open' : trade.profit == null ? 'Missing price' : signed(trade.profit); result.className = trade.status === 'lost' ? 'is-loss' : ''; row.append(label,result); $('.crh-latest').append(row); }
     if (recent[0]?.id && lastTrade && recent[0].id !== lastTrade && running) { host.classList.add('is-shooting'); clearTimeout(shotTimer); shotTimer = setTimeout(() => host.classList.remove('is-shooting'), 1000); }
     lastTrade = recent[0]?.id || null;
     status(state?.available === false ? state.reason || 'Saved research is not ready yet.' : (run && !running ? phase() + '. ' : '') + 'Research checks Core. Your reviewed trades teach it.');

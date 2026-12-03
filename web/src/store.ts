@@ -93,7 +93,7 @@ export interface TradeRow {
   account_id?: string;
   ts: number;
   market: string;
-  contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'MULTUP' | 'MULTDOWN';
+  contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'DIGITEVEN' | 'DIGITODD' | 'DIGITMATCH' | 'DIGITDIFF' | 'MULTUP' | 'MULTDOWN';
   barrier: number;
   duration: number;
   duration_unit: string;
@@ -128,7 +128,7 @@ export interface LedgerEntry {
   trade_id: number | null;
   contract_ref: string;
   market: string;
-  contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'MULTUP' | 'MULTDOWN';
+  contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'DIGITEVEN' | 'DIGITODD' | 'DIGITMATCH' | 'DIGITDIFF' | 'MULTUP' | 'MULTDOWN';
   barrier: number;
   stake: number;
   payout: number;
@@ -1325,7 +1325,7 @@ function applyEvent(evt: Record<string, unknown>, notify = true): void {
       const t = evt.trade as TradeRow;
       if (t?.account_id && (!state.session || t.account_id !== `deriv:${state.session.loginid}`)) break;
       if (t) patch.trades = [t, ...state.trades.filter((x) => x.id !== t.id)].slice(0, 50);
-      if (t && (t.contract_type === 'DIGITOVER' || t.contract_type === 'DIGITUNDER') && (t.status === 'won' || t.status === 'lost')) {
+      if (t && String(t.contract_type).startsWith('DIGIT') && (t.status === 'won' || t.status === 'lost')) {
         patch.digitRemainingLoss = null;
         // A prior history request may have started before settlement. Follow it
         // with a fresh read so an old response cannot leave the counter stale.
@@ -1656,13 +1656,17 @@ function applyCoreState(s: State & { public_dashboard?: boolean; public_deriv_lo
 }
 
 const playerTradeId = (id: string): number => Number.parseInt(id.replace(/-/g, '').slice(0, 12), 16);
+/** Keep every digit family the player can place; only parity/matched kinds exist beyond Over/Under. */
+const PLAYER_CONTRACT_TYPES: Record<string, TradeRow['contract_type']> = {
+  over: 'DIGITOVER', under: 'DIGITUNDER', even: 'DIGITEVEN', odd: 'DIGITODD', matches: 'DIGITMATCH', differs: 'DIGITDIFF',
+};
 function playerTradeRow(raw: Record<string, unknown>): TradeRow {
-  const direction = raw.direction === 'under' ? 'under' : 'over';
+  const contractType = PLAYER_CONTRACT_TYPES[String(raw.direction ?? '').toLowerCase()] ?? 'DIGITOVER';
   const status = raw.status === 'open' ? 'pending' : raw.status === 'unknown' ? 'timeout' : raw.status === 'purchasing' ? 'purchasing' : raw.status;
   return {
     id: playerTradeId(String(raw.id)), canonical_id:String(raw.id), engine_version:raw.engine_version?String(raw.engine_version):undefined, decision_id:raw.decision_id?String(raw.decision_id):undefined, account_id: `deriv:${String(raw.account_id)}`,
     ts: Date.parse(String(raw.created_at)) || 0, market: String(raw.market),
-    contract_type: direction === 'under' ? 'DIGITUNDER' : 'DIGITOVER', barrier: Number(raw.barrier),
+    contract_type: contractType, barrier: Number(raw.barrier),
     duration: 1, duration_unit: 't', stake: Number(raw.stake), ask_price: Number(raw.ask_price),
     payout: Number(raw.payout), est_win: Number(raw.core_probability)||0, profit: Number(raw.profit),
     status: status as TradeRow['status'], contract_id: String(raw.provider_contract_id ?? ''),

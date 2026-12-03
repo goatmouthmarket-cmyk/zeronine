@@ -91,8 +91,23 @@ function sourceLabel(source: ActivitySource): string {
   return source === 'backtest' ? 'Backtest' : source === 'paper' ? 'Paper' : source === 'manual' ? 'Manual' : 'Bot';
 }
 
+const DIGIT_DIRECTIONS: Record<string, DigitContractKind> = {
+  DIGITOVER: 'over', DIGITUNDER: 'under', DIGITEVEN: 'even', DIGITODD: 'odd', DIGITMATCH: 'matches', DIGITDIFF: 'differs',
+};
+const PARITY_DIRECTIONS: readonly DigitContractKind[] = ['even', 'odd'];
 function isDigitTrade(trade: TradeRow): boolean {
-  return trade.contract_type === 'DIGITOVER' || trade.contract_type === 'DIGITUNDER';
+  return String(trade.contract_type).startsWith('DIGIT');
+}
+function digitDirection(contractType: string): DigitContractKind {
+  return DIGIT_DIRECTIONS[String(contractType)] ?? 'over';
+}
+/** Fair odds of one win, before any observed-digit adjustment. */
+function digitBaselineWin(direction: DigitContractKind, barrier: number): number {
+  if (direction === 'even') return .5;
+  if (direction === 'odd') return .5;
+  if (direction === 'matches') return .1;
+  if (direction === 'differs') return .9;
+  return direction === 'over' ? (9 - barrier) / 10 : barrier / 10;
 }
 
 function isMultiplierTrade(trade: TradeRow): boolean {
@@ -106,6 +121,10 @@ function multiplierTradeFamily(trade: TradeRow): 'Gold' | 'Multiplier' {
 function tradeContractLabel(trade: TradeRow): string {
   if (trade.contract_type === 'DIGITOVER') return `Over ${trade.barrier}`;
   if (trade.contract_type === 'DIGITUNDER') return `Under ${trade.barrier}`;
+  if (trade.contract_type === 'DIGITEVEN') return 'Even';
+  if (trade.contract_type === 'DIGITODD') return 'Odd';
+  if (trade.contract_type === 'DIGITMATCH') return `Match ${trade.barrier}`;
+  if (trade.contract_type === 'DIGITDIFF') return `Differ ${trade.barrier}`;
   if (trade.contract_type === 'MULTUP') return `${multiplierTradeFamily(trade)} Up`;
   return `${multiplierTradeFamily(trade)} Down`;
 }
@@ -1343,7 +1362,7 @@ function HomePage({ page, active, onNavigate }: { page: Page; active: boolean; o
       id: trade.id,
       ts: trade.ts,
       market: trade.market,
-      direction: trade.contract_type === 'DIGITUNDER' ? 'under' : 'over',
+      direction: digitDirection(trade.contract_type),
       barrier: trade.barrier,
       stake: trade.stake,
       profit: trade.profit,
@@ -2133,7 +2152,7 @@ function ActivityDetailModal({ detail, markets, equity, onClose }: { detail: Act
   const title = trade ? tradeContractLabel(trade) : run?.kind === 'backtest' ? 'Backtest run' : 'Paper sweep';
   const storedEstimate = trade != null && Number.isFinite(trade.est_win) && trade.est_win > 0 && trade.est_win < 1;
   const baselineEstimate = trade && digitContract
-    ? trade.contract_type === 'DIGITOVER' ? (9 - trade.barrier) / 10 : trade.barrier / 10
+    ? digitBaselineWin(digitDirection(trade.contract_type), trade.barrier)
     : 0;
   const estimatedWin = trade ? (storedEstimate ? trade.est_win : baselineEstimate) : 0;
   const settledForLearning = trade?.status === 'won' || trade?.status === 'lost';
@@ -3230,10 +3249,11 @@ function DecisionHero({
   const outcomeTrade = trades.find((trade) => isOpenAccountTrade(trade) && isDigitTrade(trade)) ?? null;
   const note = (() => {
     if (outcomeTrade) {
-      const side = outcomeTrade.contract_type === 'DIGITUNDER' ? 'Under' : 'Over';
+      const side = tradeContractLabel(outcomeTrade).replace(/ \d+$/, '');
       const marketName = shortMarketName(markets.find((market) => market.symbol === outcomeTrade.market)?.display ?? outcomeTrade.market);
       const elapsed = fmtElapsed(Date.now() - outcomeTrade.ts);
-      return `Waiting for Deriv to confirm the outcome: ${marketName} ${side} ${outcomeTrade.barrier} was submitted ${elapsed} ago. The digit lane stays protected until the result arrives; no additional manual order will be sent.`;
+      const barrier = PARITY_DIRECTIONS.includes(digitDirection(outcomeTrade.contract_type)) ? '' : ` ${outcomeTrade.barrier}`;
+      return `Waiting for Deriv to confirm the outcome: ${marketName} ${side}${barrier} was submitted ${elapsed} ago. The digit lane stays protected until the result arrives; no additional manual order will be sent.`;
     }
     if (!feedConnected) {
       return `Feed down — checking ${markets.length} cached markets, will resume betting when it reconnects`;
@@ -3730,7 +3750,7 @@ function LedgerRow({ entry, currency }: { entry: LedgerEntry; currency: string }
   const profit = entry.profit ?? 0;
   const tone = settled ? (profit > 0 ? 'win' : profit < 0 ? 'loss' : 'push') : entry.event === 'cancelled' ? 'loss' : 'push';
   const letter = entry.book === 'paper' ? 'P' : entry.account_mode === 'real' ? 'R' : 'D';
-  const contract = entry.contract_type === 'DIGITUNDER' ? `Under ${entry.barrier}` : `Over ${entry.barrier}`;
+  const contract = tradeContractLabel({ contract_type: entry.contract_type, barrier: entry.barrier } as TradeRow);
   const date = new Date(entry.ts < 100_000_000_000 ? entry.ts * 1000 : entry.ts);
   const time = Number.isNaN(date.getTime()) ? '' : date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const outcome = entry.event === 'settled'
