@@ -34,7 +34,7 @@ function liveRegistry(): MarketRegistry {
 test('a live tick produces the complete 40-contract publication', () => {
   const signal = buildCoreSignal(liveRegistry());
   assert.equal(signal.engineVersion, 'core-v1');
-  assert.equal(signal.policy, 'digit-forecast-v2');
+  assert.equal(signal.policy, 'digit-forecast-v3');
   assert.equal(signal.forecasts.length, 40);
   assert.equal(signal.coreForecasts.length, 40);
   assert.equal(signal.forecastBoard.total, 40);

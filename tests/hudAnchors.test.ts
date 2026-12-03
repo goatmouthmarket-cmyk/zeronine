@@ -48,7 +48,7 @@ test('the level chip and research scout sit on the HUD inline with the market ic
 });
 
 test('the research launcher renders a count and leaves the markets row alone', () => {
-  assert.match(scout, /<b class="crh-count" aria-hidden="true">0\/200<\/b>/, 'the launcher carries a count');
+  assert.match(scout, /<b class="crh-count" aria-hidden="true">0\/320<\/b>/, 'the launcher carries a count');
   assert.match(scout, /\$\('\.crh-count'\)\.textContent = settled \+ '\/' \+ target;/, 'the count follows the saved result target');
   assert.match(scout, /const inline = host\.dataset\.inline === 'true';/, 'placement knows when it is inline');
   assert.match(scout, /event\.preventDefault\(\); event\.stopPropagation\(\);/, 'opening research does not toggle the markets panel');

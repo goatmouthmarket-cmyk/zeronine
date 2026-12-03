@@ -75,7 +75,10 @@ test('two signed players and the owner trade only their accounts, including manu
     const registry = new MarketRegistry({ onTick: () => undefined });
     // The shared market is fresh and has a known digit sample.
     registry.ensure('R_10');
-    registry.push('R_10',100.1,Math.floor(Date.now()/1000),1);
+    // Every family needs a usable digit sample before it can be priced, so seed
+    // a fresh history instead of a single tick.
+    const epochNow=Math.floor(Date.now()/1000);
+    for(let i=0;i<60;i++) registry.push('R_10',100.1+i/1000,epochNow-59+i,i%10);
     registerPlayerTrading(app, store as never, registry);
     const cookieFor = async (name: string) => String((await app.inject({ method: 'GET', url: `/test/cookie/${name}` })).headers['set-cookie']).split(';', 1)[0];
     const alice = await cookieFor('alice'), bob = await cookieFor('bob');

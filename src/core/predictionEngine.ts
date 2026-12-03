@@ -7,7 +7,7 @@ import { classifyCoreForecast, type CoreSignalTone } from './signalQuality.ts';
 export const CORE_ENGINE_VERSION = 'core-v1' as const;
 // The research pool now covers every digit family (parity, matched and differs
 // included), so its evidence can never be reused for the older Over/Under pool.
-export const CORE_CONTRACT_POLICY = 'balanced-all-digits-v1' as const;
+export const CORE_CONTRACT_POLICY = 'balanced-all-digits-v2' as const;
 /** Default pasture pool. All valid contracts remain available for explicit manual analysis. */
 export function isCorePastureCandidate(candidate: {baseWin:number}): boolean {
   return Number.isFinite(candidate.baseWin) && candidate.baseWin >= .7 && candidate.baseWin <= .8;
@@ -313,10 +313,28 @@ export function evaluateCoreQuote(decision: CoreDecision, ask: number, payout: n
  * - a payout ratio is only used when the caller supplies a real quote;
  * - no payout means edge/ROI stay null instead of a manufactured positive.
  * ------------------------------------------------------------------------- */
-export const CORE_FORECAST_POLICY = 'digit-forecast-v2' as const;
+export const CORE_FORECAST_POLICY = 'digit-forecast-v3' as const;
 export const CORE_FORECAST_TOTAL = 40;
 export const CORE_MIN_FORECAST_SAMPLES = 30;
 export const CORE_RECENT_SAMPLES = 30;
+/**
+ * One-sided 95% normal quantile. A contract only counts as evidence-backed
+ * when its payout-adjusted edge clears this many standard errors, so a small
+ * historical frequency quirk can never be presented as a winning edge.
+ */
+export const CORE_CONFIDENCE_Z = 1.645;
+/** The smallest edge that survives the uncertainty allowance. */
+export const CORE_MIN_EDGE_LOWER = 0.002;
+/**
+ * Posterior standard error of a smoothed digit probability. The prior mass is
+ * part of the posterior sample size, so a short history cannot masquerade as a
+ * precise estimate.
+ */
+export function coreProbabilityStandardError(probability: number, samples: number): number {
+  const p = clamp(Number.isFinite(probability) ? probability : .5, 1e-6, 1 - 1e-6);
+  const effective = Math.max(1, Number(samples) || 0) + PRIOR_SAMPLES + 1;
+  return Math.sqrt(p * (1 - p) / effective);
+}
 export type CoreForecastKind = CoreDirection | 'even' | 'odd' | 'matches' | 'differs';
 export type CoreForecastStatus = 'analysing' | 'predictions_available' | 'insufficient_data' |
   'stale_market' | 'checking_quote' | 'no_positive_edge' | 'opportunity_available';
@@ -363,6 +381,12 @@ export interface CoreForecast {
   payoutSource: 'estimate' | 'live_quote' | 'none';
   breakeven: number | null;
   edge: number | null;
+  /** Posterior standard error of the probability estimate. */
+  standardError: number;
+  /** Edge after subtracting CORE_CONFIDENCE_Z standard errors; null without a quote. */
+  edgeLower: number | null;
+  /** Edge plus the same uncertainty allowance. */
+  edgeUpper: number | null;
   expectedROI: number | null;
   edgeVerified: boolean;
   actionable: boolean;
@@ -533,12 +557,13 @@ export function rankCoreForecasts(
       else if (kind === 'matches') probability = profile.smoothed[barrier!];
       else probability = 1 - profile.smoothed[barrier!];
       probability = clamp(decision?.probability ?? probability, .001, .999);
-      // The verdict compares the forecast with the fair odds of the contract, so
-      // every one of the 40 gets a visible signal even before a payout is quoted.
+      // Every family gets the same posterior uncertainty treatment. The verdict
+      // is only coloured when the deviation from fair odds clears that
+      // uncertainty, so a lucky digit run is never shown as a real signal.
+      const standardError = coreProbabilityStandardError(probability, profile.samples);
       const probabilityEdge = probability - definition.baseProbability;
-      // Half a percentage point above fair odds is a real directional read on
-      // a one-second digit, and an exact tie stays flat rather than forced.
-      const verdict: CoreForecast['verdict'] = probabilityEdge >= .005 ? 'green' : probabilityEdge <= -.005 ? 'red' : 'flat';
+      const verdict: CoreForecast['verdict'] = probabilityEdge - CORE_CONFIDENCE_Z * standardError > 0
+        ? 'green' : probabilityEdge + CORE_CONFIDENCE_Z * standardError < 0 ? 'red' : 'flat';
       const historicalFrequency = kind === 'even'
         ? profile.counts.reduce((sum, count, digit) => digit % 2 === 0 ? sum + count : sum, 0) / profile.samples
         : kind === 'odd'
@@ -555,29 +580,36 @@ export function rankCoreForecasts(
           : kind === 'under' ? profile.recentCounts.reduce((sum, count, digit) => digit < barrier! ? sum + count : sum, 0) / profile.recentSamples
           : kind === 'matches' ? profile.recentCounts[barrier!] / profile.recentSamples
           : 1 - profile.recentCounts[barrier!] / profile.recentSamples;
-      // A live quote is used for every contract family. Over/Under keeps the
-      // existing labelled 5% payout estimate when no quote has been supplied.
+      // Only a real, current Deriv quote produces a payout, break-even, edge or
+      // expected value. Without one the contract is priced 'none': no estimate
+      // stands in for a quote and no signal is derived from theory alone.
       const quote = livePayout(market, kind, barrier, last, now);
-      const estimate = kind === 'over' || kind === 'under' ? { ratio: .95 / definition.baseProbability, quotedAt: decisions[0]?.at ?? now } : null;
-      const payout = quote ?? estimate;
-      const payoutSource: CoreForecast['payoutSource'] = quote ? 'live_quote' : estimate ? 'estimate' : 'none';
-      const breakeven = payout ? 1 / payout.ratio : null;
-      const edge = payout && Number.isFinite(payout.ratio) ? probability - 1 / payout.ratio : null;
-      const expectedROI = payout ? probability * payout.ratio - 1 : null;
-      const actionable = fresh && usable && payout !== null && edge !== null && edge > 0 &&
-        probability >= .7 && probability <= .8 && (kind === 'over' || kind === 'under');
+      const payoutSource: CoreForecast['payoutSource'] = quote ? 'live_quote' : 'none';
+      const payoutRatio = quote ? quote.ratio : null;
+      const breakeven = quote ? 1 / quote.ratio : null;
+      const edge = quote ? probability - 1 / quote.ratio : null;
+      const edgeLower = quote && edge !== null ? edge - CORE_CONFIDENCE_Z * standardError : null;
+      const edgeUpper = quote && edge !== null ? edge + CORE_CONFIDENCE_Z * standardError : null;
+      const expectedROI = quote ? probability * quote.ratio - 1 : null;
+      // One rule for all six families: fresh, enough digits, a live quote and
+      // an edge whose lower confidence bound is positive. No family is treated
+      // as preferred and no probability band grants a special pass.
+      const actionable = fresh && usable && quote !== null && edge !== null &&
+        edgeLower !== null && edgeLower > CORE_MIN_EDGE_LOWER &&
+        expectedROI !== null && expectedROI > 0;
       const status: CoreForecastStatus = !fresh ? 'stale_market'
         : !usable ? 'insufficient_data'
         : actionable ? 'opportunity_available'
-        : payout === null ? 'checking_quote'
-        : edge !== null && edge <= 0 ? 'no_positive_edge'
+        : quote === null ? 'checking_quote'
+        : edgeLower !== null && edgeLower <= CORE_MIN_EDGE_LOWER ? 'no_positive_edge'
         : 'predictions_available';
+      const family = definition.label;
       const reason = status === 'stale_market' ? 'The latest tick is stale, so this is a historical forecast only.'
         : status === 'insufficient_data' ? 'Only ' + profile.samples + ' digits so far; ' + CORE_MIN_FORECAST_SAMPLES + ' are needed for a usable estimate.'
-        : status === 'opportunity_available' ? 'Positive estimated edge on fresh data and inside the 70-80% pool rule.'
+        : status === 'opportunity_available' ? 'Live quote, positive expected value, and the edge clears its own uncertainty for ' + family + '.'
         : status === 'checking_quote' ? 'No payout quote is available for this contract, so no edge is claimed.'
-        : status === 'no_positive_edge' ? 'At the current payout the estimate has no positive edge.'
-        : 'Positive edge, but this forecast is outside the executable pool rule.';
+        : status === 'no_positive_edge' ? 'The quoted payout leaves no positive edge after the uncertainty allowance.'
+        : 'The estimate leans with this contract, but the edge is still inside its uncertainty.';
       out.push(freeze({
         engineVersion: CORE_ENGINE_VERSION, policy: CORE_FORECAST_POLICY,
         forecastId: [CORE_FORECAST_POLICY, encodeURIComponent(market.symbol), last.segment ?? 'segment',
@@ -590,7 +622,7 @@ export function rankCoreForecasts(
         regime: profile.regime, trend: profile.trend,
         transitionSamples: profile.transitionSamples,
         transitionProbability: kind === 'matches' || kind === 'differs' ? profile.transitionProbability : null,
-        payoutRatio: payout?.ratio ?? null, payoutSource, breakeven, edge, expectedROI,
+        payoutRatio, payoutSource, breakeven, edge, standardError, edgeLower, edgeUpper, expectedROI,
         edgeVerified: payoutSource === 'live_quote', actionable, status, reason, at: now,
         cutoff: { ...last }, decision,
       }));
@@ -610,12 +642,41 @@ export function rankCoreForecasts(
  */
 export function coreOpportunityScore(forecast: CoreForecast): number {
   const quality = classifyCoreForecast(forecast);
-  if (quality.tone === 'stale') return -Infinity;
-  if (quality.tone === 'analysing') return -Infinity;
-  if (quality.tone === 'strong') return 3e6 + (forecast.expectedROI ?? 0) * 1e5 + forecast.probability * 1e3 + forecast.confidence;
+  if (quality.tone === 'stale' || quality.tone === 'analysing') return -Infinity;
+  // Only a verified quote whose edge clears its uncertainty is selectable.
+  if (forecast.actionable) return 3e6 + (forecast.edgeLower ?? 0) * 1e5 + (forecast.expectedROI ?? 0) * 1e3 + forecast.confidence;
   if (quality.tone === 'watch') return 1e6 + (forecast.probabilityEdge ?? 0) * 1e5 + forecast.probability * 1e3 + forecast.confidence;
   // Weak: ranked so the list is complete, but far below anything selectable.
   return -2e6 + (forecast.edge ?? -1);
+}
+/**
+ * The one opportunity selector every automated surface shares.
+ *
+ * Eligible means: fresh data, enough digits, an actual Deriv quote, positive
+ * expected value after that quote, and an edge whose lower confidence bound is
+ * still positive. Families are never filtered by preference; a Matches or
+ * Differs contract wins when its evidence is genuinely strongest.
+ */
+export interface CoreSelectionOptions { families?: readonly CoreForecastKind[]; minEdgeLower?: number }
+export function coreQualifiedOpportunities(
+  forecasts: readonly CoreForecast[], options: CoreSelectionOptions = {},
+): CoreForecast[] {
+  const families = options.families;
+  const floor = Number.isFinite(options.minEdgeLower) ? Number(options.minEdgeLower) : CORE_MIN_EDGE_LOWER;
+  return forecasts.filter(forecast => forecast.actionable &&
+    (forecast.edgeLower ?? -Infinity) > floor &&
+    (forecast.expectedROI ?? -Infinity) > 0 &&
+    (!families || families.includes(forecast.kind)))
+    .sort((a, b) => (b.edgeLower ?? -Infinity) - (a.edgeLower ?? -Infinity) ||
+      (b.expectedROI ?? -Infinity) - (a.expectedROI ?? -Infinity) ||
+      b.probability - a.probability || b.confidence - a.confidence ||
+      a.market.localeCompare(b.market) || a.kind.localeCompare(b.kind) ||
+      (a.barrier ?? -1) - (b.barrier ?? -1));
+}
+export function coreSelectOpportunity(
+  forecasts: readonly CoreForecast[], options: CoreSelectionOptions = {},
+): CoreForecast | null {
+  return coreQualifiedOpportunities(forecasts, options)[0] ?? null;
 }
 const rankedForecasts = (forecasts: readonly CoreForecast[]): CoreForecast[] =>
   forecasts.filter(forecast => coreOpportunityScore(forecast) > -Infinity)
@@ -643,6 +704,8 @@ export interface CoreForecastBoardSummary {
   reason: string;
   /** Cross-market ranked list: strongest opportunities first. */
   ranked: CoreForecast[];
+  /** Every contract that passes the shared eligibility rule, strongest first. */
+  opportunities: CoreForecast[];
   best: CoreForecast | null;
   bestOpportunity: CoreForecast | null;
   bestOverall: CoreForecast | null;
@@ -671,8 +734,8 @@ export function rankCoreForecastBoard(forecasts: readonly CoreForecast[], now = 
   const red = forecasts.filter(forecast => forecast.verdict === 'red').length;
   const flat = forecasts.filter(forecast => forecast.verdict === 'flat').length;
   const markets = new Set(forecasts.map(forecast => forecast.market)).size;
-  const bestOpportunity = forecasts.filter(forecast => forecast.actionable)
-    .sort((a, b) => (b.expectedROI ?? -Infinity) - (a.expectedROI ?? -Infinity) || b.probability - a.probability)[0] ?? null;
+  const opportunities = coreQualifiedOpportunities(forecasts);
+  const bestOpportunity = opportunities[0] ?? null;
   const tones: Record<CoreSignalTone, number> = { strong: 0, weak: 0, watch: 0, analysing: 0, stale: 0 };
   for (const forecast of forecasts) tones[classifyCoreForecast(forecast).tone]++;
   const ranked = rankedForecasts(forecasts).slice(0, 20);
@@ -697,7 +760,7 @@ export function rankCoreForecastBoard(forecasts: readonly CoreForecast[], now = 
   const bestMatches = rankBy(forecasts, forecast => forecast.kind === 'matches');
   const bestDiffers = rankBy(forecasts, forecast => forecast.kind === 'differs');
   return { at: now, total: forecasts.length, markets, priced, verified, actionable, green, red, flat, stale, insufficient,
-    counts, tones, status, reason, ranked, best: bestOverall, bestOpportunity, bestOverall,
+    counts, tones, status, reason, ranked, opportunities, best: bestOverall, bestOpportunity, bestOverall,
     bestEven: rankBy(forecasts, forecast => forecast.kind === 'even'),
     bestOdd: rankBy(forecasts, forecast => forecast.kind === 'odd'),
     bestMatch: bestMatches,
@@ -730,6 +793,19 @@ export interface CoreForecastRecord {
   actualDigit: number;
   settledAt: number;
   won: boolean;
+}
+export interface CalibrationSlice {
+  settled: number; wins: number; accuracy: number | null; expectedAccuracy: number | null;
+  brier: number | null; baselineBrier: number | null; logLoss: number | null; baselineLogLoss: number | null;
+}
+export interface CoreForecastCalibration extends CalibrationSlice {
+  pending: number;
+  /** Weighted |predicted − actual| across 10-point probability buckets. */
+  calibrationError: number | null;
+  byKind: Record<string, CalibrationSlice>;
+  byContract: Record<string, CalibrationSlice & { kind: string; barrier: number | null }>;
+  byMarket: Record<string, CalibrationSlice>;
+  byConfidence: Record<string, CalibrationSlice>;
 }
 /**
  * Pending forecasts plus their settled outcomes. It is not a second model: it
@@ -780,27 +856,58 @@ export class CoreForecastBoard {
   recent(limit = 20): CoreForecastRecord[] {
     return this.records.slice(-Math.max(0, limit)).map(record => ({ ...record }));
   }
-  summary(): {
-    settled: number; wins: number; accuracy: number | null; expectedAccuracy: number | null;
-    brier: number | null; baselineBrier: number | null; pending: number;
-    byKind: Record<string, { settled: number; wins: number; accuracy: number | null; brier: number | null }>;
-  } {
+  summary(): CoreForecastCalibration {
     const rows = this.records;
     const wins = rows.filter(row => row.won).length;
-    const brier = rows.length ? rows.reduce((sum, row) => sum + (row.probability - (row.won ? 1 : 0)) ** 2, 0) / rows.length : null;
-    const baselineBrier = rows.length ? rows.reduce((sum, row) => sum + (row.baseline - (row.won ? 1 : 0)) ** 2, 0) / rows.length : null;
-    const expectedAccuracy = rows.length ? rows.reduce((sum, row) => sum + row.probability, 0) / rows.length : null;
-    const byKind: Record<string, { settled: number; wins: number; accuracy: number | null; brier: number | null }> = {};
-    for (const kind of ['over', 'under', 'even', 'odd', 'matches', 'differs'] as const) {
-      const subset = rows.filter(row => row.kind === kind);
-      byKind[kind] = {
-        settled: subset.length,
-        wins: subset.filter(row => row.won).length,
-        accuracy: subset.length ? subset.filter(row => row.won).length / subset.length : null,
-        brier: subset.length ? subset.reduce((sum, row) => sum + (row.probability - (row.won ? 1 : 0)) ** 2, 0) / subset.length : null,
-      };
+    const score = (subset: readonly CoreForecastRecord[]): CalibrationSlice => {
+      const settled = subset.length;
+      const expectedAccuracy = settled ? subset.reduce((sum, row) => sum + row.probability, 0) / settled : null;
+      const accuracy = settled ? subset.filter(row => row.won).length / settled : null;
+      const brier = settled ? subset.reduce((sum, row) => sum + (row.probability - (row.won ? 1 : 0)) ** 2, 0) / settled : null;
+      const baselineBrier = settled ? subset.reduce((sum, row) => sum + (row.baseline - (row.won ? 1 : 0)) ** 2, 0) / settled : null;
+      const logLoss = settled ? subset.reduce((sum, row) => {
+        const p = Math.min(1 - 1e-12, Math.max(1e-12, row.probability));
+        return sum - (row.won ? Math.log(p) : Math.log(1 - p));
+      }, 0) / settled : null;
+      const baselineLogLoss = settled ? subset.reduce((sum, row) => {
+        const p = Math.min(1 - 1e-12, Math.max(1e-12, row.baseline));
+        return sum - (row.won ? Math.log(p) : Math.log(1 - p));
+      }, 0) / settled : null;
+      return { settled, wins: subset.filter(row => row.won).length, accuracy, expectedAccuracy, brier, baselineBrier, logLoss, baselineLogLoss };
+    };
+    const byKind: Record<string, CalibrationSlice> = {};
+    for (const kind of ['over', 'under', 'even', 'odd', 'matches', 'differs'] as const) byKind[kind] = score(rows.filter(row => row.kind === kind));
+    const byContract: Record<string, CalibrationSlice & { kind: string; barrier: number | null }> = {};
+    for (const row of rows) {
+      const key = row.kind + ':' + (row.barrier ?? '');
+      const subset = rows.filter(item => item.kind === row.kind && item.barrier === row.barrier);
+      byContract[key] = { ...score(subset), kind: row.kind, barrier: row.barrier };
     }
-    return { settled: rows.length, wins, accuracy: rows.length ? wins / rows.length : null,
-      expectedAccuracy, brier, baselineBrier, pending: this.pendingCount(), byKind };
+    const byMarket: Record<string, CalibrationSlice> = {};
+    for (const row of rows) byMarket[row.market] = score(rows.filter(item => item.market === row.market));
+    // Expected calibration error over 10-point probability buckets.
+    let calibrationError: number | null = null;
+    if (rows.length) {
+      const buckets = new Map<number, CoreForecastRecord[]>();
+      for (const row of rows) {
+        const bucket = Math.max(0, Math.min(9, Math.floor(row.probability * 10)));
+        const list = buckets.get(bucket) ?? [];
+        list.push(row);
+        buckets.set(bucket, list);
+      }
+      let total = 0;
+      for (const list of buckets.values()) {
+        const predicted = list.reduce((sum, row) => sum + row.probability, 0) / list.length;
+        const actual = list.filter(row => row.won).length / list.length;
+        total += (list.length / rows.length) * Math.abs(predicted - actual);
+      }
+      calibrationError = total;
+    }
+    const byConfidence: Record<string, CalibrationSlice> = {};
+    for (const [label, from, to] of [['50-60%', .5, .6], ['60-70%', .6, .7], ['70-80%', .7, .8], ['80-90%', .8, .9], ['90-100%', .9, 1.0001]] as const) {
+      byConfidence[label] = score(rows.filter(row => row.probability >= from && row.probability < to));
+    }
+    const overall = score(rows);
+    return { ...overall, pending: this.pendingCount(), calibrationError, byKind, byContract, byMarket, byConfidence };
   }
 }

@@ -1,5 +1,5 @@
 import { CoreRuntime } from '../core/coreRuntime.ts';
-import { evaluateCoreQuote, type CoreDecision } from '../core/predictionEngine.ts';
+import { CORE_MIN_FORECAST_SAMPLES, evaluateCoreQuote, type CoreDecision } from '../core/predictionEngine.ts';
 import { classifyCoreForecast } from '../core/signalQuality.ts';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -109,6 +109,22 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
     // Other contract families use their own forecast probability; the live
     // quote supplies the payout, so no edge is claimed without both.
     return Number.isFinite(order.forecastProbability) ? order.forecastProbability! - ask / payout : NaN;
+  };
+  /**
+   * The single forecast gate for all six digit families. It always re-reads the
+   * shared Core forecast for the exact market, family and barrier, so a quote is
+   * never priced against another contract's probability or a stale snapshot.
+   */
+  const refreshForecast = (accountId: string, order: Order): { code: TradeFailureCode | null; reason: string } => {
+    const forecast = core.forecast(accountId, order.market, order.direction, order.barrier);
+    order.forecastProbability = forecast?.probability ?? null;
+    order.coreDecision = order.direction === 'over' || order.direction === 'under'
+      ? core.decision(accountId, order.market, order.direction, order.barrier) : null;
+    if (!forecast) return { code: 'no_forecast', reason: 'no forecast is available for that contract yet' };
+    if (forecast.status === 'stale_market') return { code: 'stale_market', reason: 'market feed is stale' };
+    if (!(forecast.samples >= CORE_MIN_FORECAST_SAMPLES)) return { code: 'insufficient_data', reason: 'not enough digits for that contract yet' };
+    if ((order.direction === 'over' || order.direction === 'under') && !order.coreDecision) return { code: 'stale_market', reason: 'market feed is stale' };
+    return { code: null, reason: '' };
   };
   const auditCoreAttempt = (accountId:string,order:Order,status:string,contractId:string|null=null,providerContractId:string|null=null,reason:string|null=null):void => {
     const decision=order.coreDecision,decisionId=decision?accountId+':'+decision.decisionId+':'+decision.probability:null;
@@ -529,27 +545,14 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
       // contract: the quote recheck, the single-open guard and the risk rail
       // remain the execution gates.
       stage = 'Core forecast';
-      const refreshModel = (): boolean => {
-        if (order.direction === 'over' || order.direction === 'under') {
-          order.forecastProbability = null;
-          order.coreDecision = core.decision(user.accountId, order.market, order.direction, order.barrier);
-          return !!order.coreDecision;
-        }
-        order.coreDecision = null;
-        const forecast = core.forecast(user.accountId, order.market, order.direction, order.barrier);
-        order.forecastProbability = forecast?.probability ?? null;
-        return !!forecast && forecast.samples >= 30;
-      };
-      if (!refreshModel()) {
-        return order.direction === 'over' || order.direction === 'under'
-          ? rejectPreview('stale_market', 'market feed is stale')
-          : order.forecastProbability === null
-            ? rejectPreview('no_forecast', 'no forecast is available for that contract yet')
-            : rejectPreview('insufficient_data', 'not enough digits for that contract yet');
-      }
+      const model = refreshForecast(user.accountId, order);
+      if (model.code) return rejectPreview(model.code, model.reason);
       stage = 'Deriv quote';
       const offered = await quote(client, order, info.currency);
-      if (!refreshModel()) return rejectPreview('stale_market', 'market feed is stale');
+      // The forecast is refreshed against the same contract after the quote, so
+      // the edge always pairs one forecast with one price.
+      const rechecked = refreshForecast(user.accountId, order);
+      if (rechecked.code) return rejectPreview(rechecked.code, rechecked.reason);
       if (!Number.isFinite(offered.askPrice) || offered.askPrice <= 0 || !Number.isFinite(offered.payout) || offered.payout <= offered.askPrice) {
         return rejectPreview('quote_unavailable', 'Deriv did not return a usable quote');
       }
@@ -565,6 +568,11 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
       }
       if (order.minEdge > 0 && edge < order.minEdge) {
         return rejectPreview('below_min_edge', `quote edge ${(edge * 100).toFixed(1)}% is below your ${(order.minEdge * 100).toFixed(1)}% minimum`);
+      }
+      // Automated purchases are never allowed to take a negative expected value,
+      // whatever minimum the room's settings ask for.
+      if (order.source === 'auto' && !(edge > 0)) {
+        return rejectPreview('below_min_edge', 'Core Auto only buys a verified positive expected value; this quote has none');
       }
       auditCoreAttempt(user.accountId,order,'quoted');
       const previewId = randomUUID();
@@ -618,14 +626,8 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
       if (offered.askPrice > preview.ask * 1.02 || offered.payout < preview.payout * .98) {
         return fail(reply, 409, 'quote changed; review again', { code: 'quote_changed' });
       }
-      if (order.direction === 'over' || order.direction === 'under') {
-        order.coreDecision = core.decision(user.accountId, order.market, order.direction, order.barrier);
-        if (!order.coreDecision) return fail(reply, 409, 'market feed is stale', { code: 'stale_market' });
-      } else {
-        const forecast = core.forecast(user.accountId, order.market, order.direction, order.barrier);
-        if (!forecast) return fail(reply, 409, 'no forecast is available for that contract yet', { code: 'no_forecast' });
-        order.forecastProbability = forecast.probability;
-      }
+      const model = refreshForecast(user.accountId, order);
+      if (model.code) return fail(reply, 409, model.reason, { code: model.code });
       const entryProbability = order.coreDecision?.probability ?? order.forecastProbability ?? NaN;
       const entryEdge = modelEdge(order, offered.askPrice, offered.payout);
       if (!registry.snapshot(order.market).fresh) return fail(reply, 409, 'market feed is stale', { code: 'stale_market' });
@@ -635,6 +637,9 @@ export function registerPlayerTrading(app: FastifyInstance, store: MultiplayerSt
       }
       if (order.minEdge > 0 && entryEdge < order.minEdge) {
         return fail(reply, 409, `quote edge ${(entryEdge * 100).toFixed(1)}% is below your ${(order.minEdge * 100).toFixed(1)}% minimum`, { code: 'below_min_edge' });
+      }
+      if (order.source === 'auto' && !(entryEdge > 0)) {
+        return fail(reply, 409, 'Core Auto only buys a verified positive expected value; this quote has none', { code: 'below_min_edge' });
       }
       try { reservation = await store.reserve(user.accountId, body.idempotencyKey, { ...order, mode: info.mode }); }
       catch (error) {

@@ -32,7 +32,7 @@ test('the contract menu is exactly 40 forecasts and every one is produced from o
   const forecasts = rankCoreForecasts([market()], [], NOW);
   assert.equal(forecasts.length, 40);
   assert.equal(new Set(forecasts.map(f => f.forecastId)).size, 40);
-  assert.ok(forecasts.every(f => f.market === 'R_100' && f.policy === 'digit-forecast-v2'));
+  assert.ok(forecasts.every(f => f.market === 'R_100' && f.policy === 'digit-forecast-v3'));
   // Every forecast is one snapshot: same cutoff tick on all 40.
   assert.equal(new Set(forecasts.map(f => f.cutoff.sequence)).size, 1);
 });
@@ -87,9 +87,10 @@ test('a payout is only used when supplied; without one no edge or ROI is claimed
     assert.equal(forecast.edgeVerified, false);
     assert.equal(forecast.actionable, false);
   }
-  // Over/Under keeps the existing labelled 5% estimate, which is not a verified quote.
+  // No family invents a payout: every contract waits for a real quote.
   const over = pick(unpriced, 'over', 1);
-  assert.equal(over.payoutSource, 'estimate');
+  assert.equal(over.payoutSource, 'none');
+  assert.equal(over.payoutRatio, null);
   assert.equal(over.edgeVerified, false);
 
   const quoted = rankCoreForecasts([market(Array.from({ length: 60 }, (_, i) => i % 10), {

@@ -19,6 +19,17 @@ const losingDigit=(row:PaperRow):number=>{
  if(row.direction==='matches')return (row.barrier+1)%10;
  return row.barrier;
 };
+/** Every one of the 40 contracts with its own measured record. */
+function fullCoverage(){
+ const rows:Record<string,unknown>={};let settled=0;
+ const push=(kind:string,barrier:number|null,count:number)=>{rows[kind+':'+(barrier==null?'':barrier)]={kind,barrier,settled:count,wins:count,
+  netProfit:count*.2,staked:count,expectedWins:count*.5,probabilitySquaredError:count*.25,baselineSquaredError:count*.26,breakevenSum:count*.5};settled+=count;};
+ for(let barrier=0;barrier<=8;barrier++)push('over',barrier,9);
+ for(let barrier=1;barrier<=9;barrier++)push('under',barrier,9);
+ push('even',null,30);push('odd',null,30);
+ for(let barrier=0;barrier<=9;barrier++){push('matches',barrier,6);push('differs',barrier,6);}
+ return {rows,settled};
+}
 const BASE=1_800_000_000_000;
 function deferred<T>(){let resolve!:(value:T)=>void;const promise=new Promise<T>(r=>{resolve=r});return{promise,resolve};}
 class Memory implements ResearchPersistence {
@@ -120,44 +131,46 @@ test('authorization loss and invalid virtual settings cannot request quotes',asy
 
 test('Auto activation requires completed evidence and explicit saved consent, and expires after seven days',async()=>{
  const s=setup();let proposals=0;
- s.research.start('a',{...s.config,takeProfit:0,maxLoss:0},async()=>{proposals++;return{askPrice:1,payout:1.2}},()=>[],async()=>true);
+ s.research.start('a',{...s.config,takeProfit:0,maxLoss:0},async()=>{proposals++;return{askPrice:1,payout:2.2}},()=>[],async()=>true);
  assert.equal(s.research.snapshot('a').autoEnabled,false);
- await assert.rejects(s.research.activate('a'),/200 more/);
- for(let i=0;i<200;i++){
+ await assert.rejects(s.research.activate('a'),/320 more/);
+ for(let i=0;i<320;i++){
   await s.research.step('a');
   const row=s.research.snapshot('a').recent[0];
   assert.equal(row.status,'open');
-  s.append(winningDigit(row));
+  // A realistic mix of outcomes keeps calibration meaningful: an all-win
+  // sample would make the Brier comparison meaningless.
+  s.append(i%2?losingDigit(row):winningDigit(row));
   await s.research.step('a');
  }
  await s.research.flush();
  const ready=s.research.snapshot('a');
- assert.equal(ready.canActivate,true);assert.equal(ready.autoEnabled,false);
- assert.equal(ready.run?.settled,200);assert.equal(ready.run?.fills,200);assert.equal(ready.run?.totalStaked,200);
+ assert.equal(ready.canActivate,true,ready.readiness.reason);assert.equal(ready.autoEnabled,false);
+ assert.equal(ready.run?.settled,320);assert.equal(ready.run?.fills,320);assert.equal(ready.run?.totalStaked,320);
  assert.ok(ready.readiness.modelBrier!<=ready.readiness.baselineBrier!);
  const before=proposals;
  await s.research.activate('a');
  assert.equal(proposals,before,'activation cannot request a quote or buy');
  assert.equal(s.research.snapshot('a').autoEnabled,true);
  s.research.stop('a');await s.research.flush();
- const restored=new CoreResearch(()=>[s.market],s.persistence,{now:()=>BASE+200000,intervalMs:false});
+ const restored=new CoreResearch(()=>[s.market],s.persistence,{now:()=>BASE+600000,intervalMs:false});
  await restored.restore('a');assert.equal(restored.snapshot('a').autoEnabled,true);
  const newer=restored.start('a',{...s.config,takeProfit:0,maxLoss:0},async()=>({askPrice:1,payout:1.2}),()=>[],async()=>true);
- assert.equal(newer.autoEnabled,true);assert.equal(newer.canActivate,true);assert.equal(newer.readiness.settled,200);
+ assert.equal(newer.autoEnabled,true);assert.equal(newer.canActivate,true);assert.equal(newer.readiness.settled,320);
  s.advance(8*86400000);assert.equal(s.research.snapshot('a').autoEnabled,false);assert.equal(s.research.snapshot('a').canActivate,false);
  s.research.close();restored.close();await s.research.flush();await restored.flush();
 });
 test('negative paper return or incomplete evidence cannot unlock Auto even after enough settlements',async()=>{
  const s=setup();
  const saved={id:'run-1',engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,stake:1,startingBalance:100,takeProfit:0,maxLoss:0,balance:99,
-  startedAt:BASE-200000,settled:200,wins:180,losses:20,netProfit:-1,maxDrawdown:2,peakBalance:101,phase:'Paused',running:false,
-  missing:0,baselineExpectedWins:180,predictedExpectedWins:180,fills:200,totalStaked:200,
-  probabilitySquaredError:15,baselineSquaredError:20,quoteBreakevenSum:190,lastSettledAt:BASE-1000,autoEnabled:false,activationEvidence:null};
+  startedAt:BASE-200000,settled:320,wins:288,losses:32,netProfit:-1,maxDrawdown:2,peakBalance:101,phase:'Paused',running:false,
+  missing:0,baselineExpectedWins:288,predictedExpectedWins:288,fills:320,totalStaked:320,
+  probabilitySquaredError:24,baselineSquaredError:32,quoteBreakevenSum:304,lastSettledAt:BASE-1000,autoEnabled:false,activationEvidence:null};
  s.persistence.runs.set('a',saved);
  await s.research.restore('a');
  assert.equal(s.research.snapshot('a').canActivate,false);
  await assert.rejects(s.research.activate('a'),/finish ahead/);
- const gaps=setup();gaps.persistence.runs.set('a',{...saved,netProfit:5,missing:20,fills:220});
+ const gaps=setup();gaps.persistence.runs.set('a',{...saved,netProfit:5,missing:20,fills:340});
  await gaps.research.restore('a');
  assert.equal(gaps.research.snapshot('a').canActivate,false);
  await assert.rejects(gaps.research.activate('a'),/missing/);
@@ -244,12 +257,15 @@ test('an active run crossing evidence expiry starts a fresh pilot without revivi
 
 test('activation expires with the oldest pilot evidence even when activation itself is recent',async()=>{
  const s=setup();
+ const startedAt=BASE-6*86400000,cov=fullCoverage(),byContract=cov.rows,total=cov.settled;
  const saved={id:'oldest-window',engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,stake:1,startingBalance:100,takeProfit:0,maxLoss:0,balance:110,
-  startedAt:BASE-6*86400000,settled:200,wins:180,losses:20,netProfit:10,maxDrawdown:2,peakBalance:110,phase:'Paused',running:false,
-  missing:0,baselineExpectedWins:160,predictedExpectedWins:162,fills:200,totalStaked:200,
-  probabilitySquaredError:15,baselineSquaredError:20,quoteBreakevenSum:190,lastSettledAt:BASE-1000,autoEnabled:false,activationEvidence:null};
+  startedAt,settled:total,wins:total,losses:0,netProfit:total*.2,maxDrawdown:1,peakBalance:110,phase:'Paused',running:false,
+  missing:0,baselineExpectedWins:total*.5,predictedExpectedWins:total*.5,fills:total,totalStaked:total,
+  probabilitySquaredError:total*.25,baselineSquaredError:total*.26,quoteBreakevenSum:total*.5,lastSettledAt:BASE-1000,autoEnabled:false,activationEvidence:null,
+  pilotEvidence:{accountId:'a',engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,startedAt,lastSettledAt:BASE-1000,settled:total,fills:total,missing:0,
+   netProfit:total*.2,totalStaked:total,probabilitySquaredError:total*.25,baselineSquaredError:total*.26,quoteBreakevenSum:total*.5,runCount:1,byContract}};
  s.persistence.runs.set('a',saved);
- await s.research.restore('a');assert.equal(s.research.snapshot('a').canActivate,true);
+ await s.research.restore('a');assert.equal(s.research.snapshot('a').canActivate,true,s.research.snapshot('a').readiness.reason);
  await s.research.activate('a');assert.equal(s.research.snapshot('a').autoEnabled,true);
  s.advance(2*86400000);assert.equal(s.research.snapshot('a').autoEnabled,false);
  assert.equal(s.research.snapshot('a').canActivate,false);

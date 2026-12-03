@@ -1,6 +1,6 @@
 import {
   CORE_ENGINE_VERSION, CORE_FORECAST_POLICY,
-  rankCoreCandidates, rankCoreForecasts, rankCoreForecastBoard, isCorePastureCandidate,
+  rankCoreCandidates, rankCoreForecasts, rankCoreForecastBoard, isCorePastureCandidate, coreQualifiedOpportunities,
   type CoreForecast, type CoreForecastBoardSummary,
 } from './predictionEngine.ts';
 import type { MarketRegistry } from './marketState.ts';
@@ -38,6 +38,8 @@ export interface CoreSignalPayload {
   /** When this publication was generated. */
   publishedAt: number;
   candidates: ReturnType<typeof rankCoreCandidates>;
+  /** Every contract family that passes the shared eligibility rule. */
+  opportunities: CoreForecastWire[];
   forecasts: CoreForecastWire[];
   /**
    * Alias of `forecasts` for in-process callers. It is non-enumerable so one
@@ -78,6 +80,9 @@ export interface CoreForecastWire {
   payoutRatio: number | null;
   payoutSource: CoreForecast['payoutSource'];
   edge: number | null;
+  standardError: number;
+  edgeLower: number | null;
+  edgeUpper: number | null;
   expectedROI: number | null;
   edgeVerified: boolean;
   actionable: boolean;
@@ -108,6 +113,9 @@ function leanForecast(forecast: CoreForecast): CoreForecastWire {
     payoutRatio: round(forecast.payoutRatio),
     payoutSource: forecast.payoutSource,
     edge: round(forecast.edge),
+    standardError: round(forecast.standardError)!,
+    edgeLower: round(forecast.edgeLower),
+    edgeUpper: round(forecast.edgeUpper),
     expectedROI: round(forecast.expectedROI),
     edgeVerified: forecast.edgeVerified,
     actionable: forecast.actionable,
@@ -118,9 +126,10 @@ function leanForecast(forecast: CoreForecast): CoreForecastWire {
 }
 
 type LeanBoard = Omit<CoreForecastBoardSummary,
-  'ranked' | 'best' | 'bestOpportunity' | 'bestOverall' | 'bestEven' | 'bestOdd' | 'bestMatch' |
+  'ranked' | 'opportunities' | 'best' | 'bestOpportunity' | 'bestOverall' | 'bestEven' | 'bestOdd' | 'bestMatch' |
   'bestDiffer' | 'bestOver' | 'bestUnder' | 'bestOverUnder' | 'bestEvenOdd' | 'bestMatches' | 'bestDiffers'> & {
   ranked: CoreForecastWire[];
+  opportunities: CoreForecastWire[];
   best: CoreForecastWire | null;
   bestOpportunity: CoreForecastWire | null;
   bestOverall: CoreForecastWire | null;
@@ -140,6 +149,7 @@ function leanBoard(board: CoreForecastBoardSummary): LeanBoard {
   return {
     ...board,
     ranked: board.ranked.slice(0, 12).map(leanForecast),
+    opportunities: board.opportunities.slice(0, 12).map(leanForecast),
     best: lean(board.best), bestOpportunity: lean(board.bestOpportunity), bestOverall: lean(board.bestOverall),
     bestEven: lean(board.bestEven), bestOdd: lean(board.bestOdd), bestMatch: lean(board.bestMatch),
     bestDiffer: lean(board.bestDiffer), bestOver: lean(board.bestOver), bestUnder: lean(board.bestUnder),
@@ -157,6 +167,9 @@ export function buildCoreSignal(registry: MarketRegistry, now = Date.now()): Cor
   const forecasts = full.map(leanForecast);
   const ranking = leanBoard(rankCoreForecastBoard(full, now));
   const candidates = rankCoreCandidates(markets).filter(isCorePastureCandidate);
+  // One shared eligibility rule across all six families: fresh data, enough
+  // digits, a real quote and a positive edge whose lower bound clears zero.
+  const opportunities = coreQualifiedOpportunities(full);
   const tickAge = (epoch: number | null): number | null => epoch === null ? null : Math.max(0, now - epoch * 1000);
   const described: CoreSignalMarket[] = snapshots.map(snapshot => ({
     symbol: snapshot.symbol,
@@ -176,13 +189,14 @@ export function buildCoreSignal(registry: MarketRegistry, now = Date.now()): Cor
     policy: CORE_FORECAST_POLICY,
     publishedAt: now,
     candidates: candidates.slice(0, 8),
+    opportunities: opportunities.slice(0, 8).map(leanForecast),
     forecasts,
     coreForecasts: forecasts,
     ranking,
     forecastBoard: ranking,
     status: ranking.status,
     reason: ranking.reason,
-    holds: !candidates.length || candidates[0].edge <= 0,
+    holds: opportunities.length === 0,
     feed: {
       connected: fresh > 0,
       markets: described.length,

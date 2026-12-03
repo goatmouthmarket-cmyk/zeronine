@@ -172,10 +172,21 @@ export function winDigits(direction: Direction, barrier: number): number[] {
   return digits;
 }
 
-export function estimateWinRate(dist: number[], direction: Direction, barrier: number): number {
-  const wins = winDigits(direction, barrier);
+/** Probability that a digit distribution settles this contract family. */
+export function estimateWinRate(dist: number[], direction: DigitContractKind, barrier: number): number {
   let p = 0;
-  for (const d of wins) p += dist[d] ?? 0;
+  if (direction === 'even' || direction === 'odd') {
+    for (let d = 0; d <= 9; d += 1) if ((d % 2 === 0) === (direction === 'even')) p += dist[d] ?? 0;
+    return p;
+  }
+  if (direction === 'matches' || direction === 'differs') {
+    const digit = Math.round(barrier);
+    if (!Number.isInteger(digit) || digit < 0 || digit > 9) return 0;
+    if (direction === 'matches') return dist[digit] ?? 0;
+    for (let d = 0; d <= 9; d += 1) if (d !== digit) p += dist[d] ?? 0;
+    return p;
+  }
+  for (const d of winDigits(direction, barrier)) p += dist[d] ?? 0;
   return p;
 }
 

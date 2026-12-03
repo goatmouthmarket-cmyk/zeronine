@@ -1833,7 +1833,7 @@ async function refreshCoreForecasts(account:string|undefined):Promise<void>{
     const board=await api<{accountId:string|null;forecasts:CoreForecastLite[];ranking:Omit<CoreForecastBoardState,'policy'>&{policy?:string};calibration?:CoreForecastBoardState['calibration']}>('/api/core/forecasts');
     const current=state.owner?state.session?.loginid:state.playerSession?.loginid;
     if(current!==account||board.accountId!==(current??null))return;
-    set({coreForecasts:Array.isArray(board.forecasts)?board.forecasts:[],coreForecastBoard:board.ranking?{policy:String((board.ranking as {policy?:string}).policy??'digit-forecast-v2'),...board.ranking,calibration:board.calibration??board.ranking.calibration}:null});
+    set({coreForecasts:Array.isArray(board.forecasts)?board.forecasts:[],coreForecastBoard:board.ranking?{policy:String((board.ranking as {policy?:string}).policy??'digit-forecast-v3'),...board.ranking,calibration:board.calibration??board.ranking.calibration}:null});
   }catch{
     // No account-scoped forecast route (multiplayer unavailable). Keep the
     // public websocket board instead of blanking a working forecast display.

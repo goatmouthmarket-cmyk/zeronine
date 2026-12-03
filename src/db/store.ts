@@ -15,6 +15,20 @@ export interface SessionRow {
   updated_at: number;
 }
 
+/** Every Deriv digit contract the engine can quote, execute and settle. */
+export type DigitContractType = 'DIGITOVER' | 'DIGITUNDER' | 'DIGITEVEN' | 'DIGITODD' | 'DIGITMATCH' | 'DIGITDIFF';
+export type DigitDirection = 'over' | 'under' | 'even' | 'odd' | 'matches' | 'differs';
+export const DIGIT_CONTRACT_TYPES: readonly DigitContractType[] = ['DIGITOVER','DIGITUNDER','DIGITEVEN','DIGITODD','DIGITMATCH','DIGITDIFF'];
+/** SQL list shared by every digit query so no family is silently omitted. */
+export const DIGIT_TYPES_SQL = "('DIGITOVER','DIGITUNDER','DIGITEVEN','DIGITODD','DIGITMATCH','DIGITDIFF')";
+const DIGIT_TYPE_BY_DIRECTION: Record<DigitDirection, DigitContractType> = { over:'DIGITOVER', under:'DIGITUNDER', even:'DIGITEVEN', odd:'DIGITODD', matches:'DIGITMATCH', differs:'DIGITDIFF' };
+const DIGIT_DIRECTION_BY_TYPE: Record<DigitContractType, DigitDirection> = { DIGITOVER:'over', DIGITUNDER:'under', DIGITEVEN:'even', DIGITODD:'odd', DIGITMATCH:'matches', DIGITDIFF:'differs' };
+export const isDigitContractType = (type: unknown): type is DigitContractType =>
+  typeof type === 'string' && (DIGIT_CONTRACT_TYPES as readonly string[]).includes(type);
+export const digitContractType = (direction: DigitDirection): DigitContractType => DIGIT_TYPE_BY_DIRECTION[direction];
+export const digitContractDirection = (type: unknown): DigitDirection =>
+  isDigitContractType(type) ? DIGIT_DIRECTION_BY_TYPE[type] : 'over';
+
 export interface TradeRow {
   id: number;
   account_id?: string;
@@ -22,7 +36,7 @@ export interface TradeRow {
   account_mode?: 'demo' | 'real' | 'unknown';
   ts: number;
   market: string;
-  contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'MULTUP' | 'MULTDOWN';
+  contract_type: DigitContractType | 'MULTUP' | 'MULTDOWN';
   barrier: number;
   duration: number;
   duration_unit: string;
@@ -60,7 +74,7 @@ export interface LedgerEntryRow {
   trade_id: number | null;
   contract_ref: string;
   market: string;
-  contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'MULTUP' | 'MULTDOWN';
+  contract_type: DigitContractType | 'MULTUP' | 'MULTDOWN';
   barrier: number;
   stake: number;
   payout: number;
@@ -187,8 +201,8 @@ export interface PaperTradeSummary {
   opened_at: number;
   updated_at: number;
   market: string;
-  contract_type: 'DIGITOVER' | 'DIGITUNDER';
-  direction: 'over' | 'under';
+  contract_type: DigitContractType;
+  direction: DigitDirection;
   barrier: number;
   stake: number;
   payout: number;
@@ -1739,7 +1753,7 @@ export function listTrades(limit = 50, accountId = currentAccountId(), beforeId?
 /** Historical digit loss remaining after later digit profits, for display only. */
 export function getDigitRemainingLoss(accountId = currentAccountId()): { amount: number; lastSettledTradeId: number | null } {
   const rows = getDb().prepare(`SELECT id, profit FROM trades
-    WHERE account_id = ? AND contract_type IN ('DIGITOVER', 'DIGITUNDER')
+    WHERE account_id = ? AND contract_type IN ${DIGIT_TYPES_SQL}
       AND status IN ('won', 'lost') AND profit IS NOT NULL
     ORDER BY COALESCE(NULLIF(resolved_at, 0), ts), id`).iterate(accountId) as Iterable<{ id: number; profit: number }>;
   let amount = 0;
@@ -1757,7 +1771,7 @@ export function digitTradeEvidence(accountId = currentAccountId()): Array<{ mark
   return getDb().prepare(`SELECT market, contract_type, barrier,
     SUM(CASE WHEN status = 'won' THEN 1 ELSE 0 END) AS wins,
     SUM(CASE WHEN status = 'lost' THEN 1 ELSE 0 END) AS losses
-    FROM trades WHERE account_id = ? AND contract_type IN ('DIGITOVER', 'DIGITUNDER')
+    FROM trades WHERE account_id = ? AND contract_type IN ${DIGIT_TYPES_SQL}
     AND status IN ('won', 'lost') GROUP BY market, contract_type, barrier`).all(accountId) as unknown as Array<{ market: string; contract_type: string; barrier: number; wins: number; losses: number }>;
 }
 
@@ -1842,7 +1856,7 @@ export function appendPaperLedgerEntry(
       event,
       `paper:${contract.runId}:${contract.id}`,
       contract.market,
-      contract.direction === 'over' ? 'DIGITOVER' : 'DIGITUNDER',
+      digitContractType(contract.direction),
       contract.barrier,
       contract.stake,
       Math.round(contract.stake * contract.payoutRatio * 100) / 100,
@@ -2011,14 +2025,14 @@ function paperTradeSummary(
 ): PaperTradeSummary {
   // Paper simulation only creates digit contracts. Keep this narrowing local
   // now that the shared account ledger can also carry multiplier contracts.
-  const contractType: PaperTradeSummary['contract_type'] = row.contract_type === 'DIGITOVER' ? 'DIGITOVER' : 'DIGITUNDER';
+  const contractType: PaperTradeSummary['contract_type'] = isDigitContractType(row.contract_type) ? row.contract_type : 'DIGITOVER';
   return {
     contract_ref: row.contract_ref,
     opened_at: row.opened_at,
     updated_at: row.updated_at,
     market: row.market,
     contract_type: contractType,
-    direction: contractType === 'DIGITOVER' ? 'over' : 'under',
+    direction: digitContractDirection(contractType),
     barrier: row.barrier,
     stake: row.stake,
     payout: row.payout,
@@ -2081,7 +2095,7 @@ function getPerformanceTotals(accountId = currentAccountId()): PerformanceTotals
         COALESCE(SUM(CASE WHEN status = 'lost' THEN 1 ELSE 0 END), 0) AS losses,
         COALESCE(SUM(CASE WHEN status IN ('push', 'expired', 'timeout') THEN 1 ELSE 0 END), 0) AS pushes,
         COALESCE(SUM(CASE WHEN status IN ('won', 'lost', 'push', 'expired', 'timeout') THEN profit ELSE 0 END), 0) AS profit
-       FROM trades WHERE account_id = ? AND contract_type IN ('DIGITOVER', 'DIGITUNDER')`,
+       FROM trades WHERE account_id = ? AND contract_type IN ${DIGIT_TYPES_SQL}`,
     )
     .get(accountId) as unknown as PerformanceTotals;
   return {

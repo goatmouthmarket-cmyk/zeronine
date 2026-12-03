@@ -8,10 +8,11 @@ import type { CoreForecast } from './predictionEngine.ts';
  * never decides it: a 78% contract with no verified payout is `watch`, and a
  * 65% contract with a verified positive payout-adjusted edge is `strong`.
  *
- * - strong: fresh, enough samples, a live payout quote, positive edge.
+ * - strong: fresh, enough samples, a live payout quote, and a positive edge
+ *           whose lower confidence bound also clears zero.
  * - weak:   fresh, enough samples, a live payout quote, zero/negative edge.
- * - watch:  usable data, but the payout is missing or only an estimate, so no
- *           edge can be claimed in either direction.
+ * - watch:  usable data, but the payout is missing or only an estimate, or the
+ *           quoted edge is still inside the estimate's own uncertainty.
  * - analysing: fewer digits than a usable estimate needs.
  * - stale:  the market tick is older than the freshness window.
  */
@@ -31,6 +32,8 @@ export const CORE_MIN_SIGNAL_SAMPLES = 30;
 export type CoreQualityInput = Pick<CoreForecast,
   'status' | 'samples' | 'payoutSource' | 'payoutRatio' | 'edge' | 'expectedROI' | 'edgeVerified'> & {
   fresh?: boolean;
+  /** Edge after the uncertainty allowance; absent means the raw edge decides. */
+  edgeLower?: number | null;
 };
 
 export function classifyCoreForecast(forecast: CoreQualityInput | null | undefined): CoreSignalQuality {
@@ -63,9 +66,16 @@ export function classifyCoreForecast(forecast: CoreQualityInput | null | undefin
   }
   const edge = forecast.edge as number;
   if (edge > 0) {
+    const lower = forecast.edgeLower === undefined || forecast.edgeLower === null ? edge : Number(forecast.edgeLower);
+    if (!Number.isFinite(lower) || lower <= 0) {
+      return {
+        tone: 'watch', label: 'WATCH', verified: false,
+        reason: 'The quoted edge is positive but still inside the estimate\'s uncertainty; more evidence is needed before it counts.',
+      };
+    }
     return {
       tone: 'strong', label: 'STRONG', verified: true,
-      reason: 'Verified quote: the payout-adjusted edge is positive on fresh data.',
+      reason: 'Verified quote: the payout-adjusted edge is positive after its uncertainty allowance.',
     };
   }
   return {

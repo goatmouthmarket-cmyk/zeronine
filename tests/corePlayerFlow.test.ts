@@ -17,6 +17,16 @@ test('Core routes preserve account isolation, quote math and manual trading with
   const originals={connect:DerivPrivateClient.prototype.connect,getQuote:DerivPrivateClient.prototype.getQuote,placeBuy:DerivPrivateClient.prototype.placeBuy,
     getOpenContractIds:DerivPrivateClient.prototype.getOpenContractIds,getContractSnapshot:DerivPrivateClient.prototype.getContractSnapshot,
     isConnected:Object.getOwnPropertyDescriptor(DerivPrivateClient.prototype,'isConnected'),connectedAccountId:Object.getOwnPropertyDescriptor(DerivPrivateClient.prototype,'connectedAccountId')};
+  // Full independent coverage: every contract family and barrier carries its own
+  // forward record, which activation now requires.
+  const researchCoverage=()=>{const rows:Record<string,unknown>={};
+    const push=(kind:string,barrier:number|null,count:number)=>{rows[kind+':'+(barrier==null?'':barrier)]={kind,barrier,settled:count,wins:Math.ceil(count*.9),
+      netProfit:count*.1,staked:count,expectedWins:count*.5,probabilitySquaredError:count*.2,baselineSquaredError:count*.3,breakevenSum:count*.5};};
+    for(let barrier=0;barrier<=8;barrier++)push('over',barrier,9);
+    for(let barrier=1;barrier<=9;barrier++)push('under',barrier,9);
+    push('even',null,30);push('odd',null,30);
+    for(let barrier=0;barrier<=9;barrier++){push('matches',barrier,6);push('differs',barrier,6);}
+    return rows;};
   const connected=new WeakMap<PrivateClient,string>(),sessions=new Map([
     ['session-alice',{accountId:'VRTC_CORE_ALICE',token:'fake-alice'}],['session-bob',{accountId:'VRTC_CORE_BOB',token:'fake-bob'}],['session-charlie',{accountId:'VRTC_CORE_CHARLIE',token:'fake-charlie'}],
   ]);
@@ -38,8 +48,11 @@ test('Core routes preserve account isolation, quote math and manual trading with
     readResearchRun:async(accountId:string)=>{
       if(!migrationReady)throw Error('Core tables unavailable');
       if(accountId==='VRTC_CORE_CHARLIE')return{id:'qualified-charlie-run',engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,stake:1,startingBalance:100,balance:120,netProfit:20,
-        takeProfit:30,maxLoss:10,settled:200,wins:180,losses:20,missing:0,fills:200,autoEnabled:false,activationEvidence:null,startedAt:now-100000,
-        lastSettledAt:now-2000,totalStaked:200,probabilitySquaredError:20,baselineSquaredError:40,quoteBreakevenSum:100};
+        takeProfit:30,maxLoss:10,settled:342,wins:308,losses:34,missing:0,fills:342,autoEnabled:false,activationEvidence:null,startedAt:now-100000,
+        lastSettledAt:now-2000,totalStaked:342,probabilitySquaredError:68.4,baselineSquaredError:102.6,quoteBreakevenSum:171,
+        pilotEvidence:{accountId:'VRTC_CORE_CHARLIE',engineVersion:'core-v1',contractPolicy:CORE_CONTRACT_POLICY,startedAt:now-100000,lastSettledAt:now-2000,
+          settled:342,fills:342,missing:0,netProfit:20,totalStaked:342,probabilitySquaredError:68.4,baselineSquaredError:102.6,quoteBreakevenSum:171,runCount:1,
+          byContract:researchCoverage()}};
       return accountId==='VRTC_CORE_ALICE'?{id:'saved-alice-run',engineVersion:'core-v1',stake:1,startingBalance:100,balance:101,netProfit:1,
         takeProfit:10,maxLoss:10,settled:2,wins:2,losses:0,missing:0,fills:2,autoEnabled:false,activationEvidence:null,startedAt:now-10000}:null;
     },
